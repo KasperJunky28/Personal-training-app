@@ -7,7 +7,9 @@ authors = [
     { name = "KasperJunky28", email = "lahav.kasper@gmail.com" }
 ]
 requires-python = ">=3.14"
-dependencies = []
+dependencies = [
+    "fastapi[standard]>=0.165.0",
+]
 
 [project.scripts]
 training-app = "training_app:main"
