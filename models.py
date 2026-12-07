@@ -1,9 +1,7 @@
 from datetime import datetime
-
 from sqlalchemy import DateTime, ForeignKey, Integer, String, Float, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from database import Base
-
 
 class Users_table(Base):
     __tablename__ = "users"
