@@ -1,0 +1,110 @@
+from fastapi import APIRouter, HTTPException, status, Depends
+from schemas.exercises_schemas import ExerciseCreate, ExerciseResponse, ExerciseUpdate
+from typing import Annotated
+from sqlalchemy import select, or_
+from sqlalchemy.orm import Session
+from database import get_db
+from models import Users_table, exercises_table, exercises_in_workout_table
+
+router = APIRouter()
+
+#gets:
+@router.get("/{exercise_id}", response_model=ExerciseResponse)
+def get_exercise(exercise_id: int, db : Annotated[Session, Depends(get_db)]):
+
+    result = db.execute(select(exercises_table).where(exercises_table.id == exercise_id))
+    exercise = result.scalars().first()
+    if exercise:
+        return exercise
+    else:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="exercise not found")
+    
+@router.get("", response_model=list[ExerciseResponse])
+def get_exercises(db : Annotated[Session, Depends(get_db)], user_id : int | None = None):
+
+    if user_id is None:
+        result = db.execute(select(exercises_table).where(exercises_table.user_id.is_(None)))
+        exercises = result.scalars().all()
+        return exercises
+    
+    result = db.execute(select(Users_table).where(Users_table.id == user_id))
+    user = result.scalars().first()
+    if not user:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="user not found")
+    else:
+        result = db.execute(select(exercises_table).where(or_(exercises_table.user_id.is_(None), exercises_table.user_id == user_id)))
+        user_exercises = result.scalars().all()
+        return user_exercises
+
+
+#posts:
+@router.post("", response_model=ExerciseResponse, status_code=status.HTTP_201_CREATED)
+def create_exercise(exercise : ExerciseCreate ,db : Annotated[Session, Depends(get_db)], user_id : int | None = None):
+
+    if user_id is not None:
+        result = db.execute(select(Users_table).where(Users_table.id == user_id))
+        user = result.scalars().first()
+        if not user:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="user not found")
+
+
+    result = db.execute(select(exercises_table).where(exercises_table.title == exercise.title, or_(exercises_table.user_id.is_(None),exercises_table.user_id == user_id)))
+    exercise_exist = result.scalars().first()
+    if exercise_exist:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="exercise already exists")
+
+    new_exercise = exercises_table(
+        title = exercise.title,
+        body_part = exercise.body_part,
+        user_id = user_id
+    )
+
+    db.add(new_exercise)
+    db.commit()
+    db.refresh(new_exercise)
+
+    return new_exercise
+
+
+#patch
+@router.patch("/{exercise_id}", response_model=ExerciseResponse)
+def update_exercise_partial(exercise_id : int, new_data : ExerciseUpdate, db : Annotated[Session, Depends(get_db)]):
+
+    result = db.execute(select(exercises_table).where(exercises_table.id == exercise_id))
+    exercise = result.scalars().first()
+    if not exercise:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="exercise not found")
+
+    new_data = new_data.model_dump(exclude_none=True)
+
+    if "title" in new_data:
+        result = db.execute(select(exercises_table).where
+            (exercises_table.title == new_data["title"],or_(exercises_table.user_id.is_(None), exercises_table.user_id == exercise.user_id),exercises_table.id != exercise_id,))        
+        duplicate = result.scalars().first()
+        if duplicate:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="exercise already exists")
+
+    for field, value in new_data.items():
+        setattr(exercise, field, value)
+
+    db.commit()
+    db.refresh(exercise)
+
+    return exercise
+
+
+#delete
+@router.delete("/{exercise_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_exercise(exercise_id : int, db : Annotated[Session, Depends(get_db)]):
+
+    result = db.execute(select(exercises_table).where(exercises_table.id == exercise_id))
+    exercise = result.scalars().first()
+    if not exercise:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="exercise not found")
+
+    result = db.execute(select(exercises_in_workout_table).where(exercises_in_workout_table.exercise_id == exercise_id))
+    if result.scalars().first():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="exercise is used in a workout")
+    
+    db.delete(exercise)
+    db.commit()

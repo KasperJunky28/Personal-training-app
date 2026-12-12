@@ -10,9 +10,10 @@ class Users_table(Base):
     first_name: Mapped[str] = mapped_column(String(50), nullable=False)
     last_name: Mapped[str] = mapped_column(String(50), nullable=False)
     email: Mapped[str] = mapped_column(String(100), unique=True, nullable=False)
-    password_hash: Mapped[str] = mapped_column(String(100), nullable=False)
+    password: Mapped[str] = mapped_column(String(100), nullable=False)
 
     workouts: Mapped[list["Workouts_table"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+    exercises: Mapped[list["exercises_table"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
 class Workouts_table(Base):
     __tablename__ = "workouts"
@@ -26,7 +27,7 @@ class Workouts_table(Base):
     exercises_in_workout: Mapped[list["exercises_in_workout_table"]] = relationship(
         back_populates="workout",
         cascade="all, delete-orphan",
-        order_by="exercises_in_workout_table.placement",
+        order_by="exercises_in_workout_table.placement_in_workout",
     )
 
 class exercises_table(Base):
@@ -49,16 +50,15 @@ class exercises_in_workout_table(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     workout_id: Mapped[int] = mapped_column(ForeignKey("workouts.id"), nullable=False, index=True)
     exercise_id: Mapped[int] = mapped_column(ForeignKey("exercises.id"), nullable=False, index=True)
-    placement: Mapped[int] = mapped_column(Integer, nullable=False)
+    placement_in_workout: Mapped[int] = mapped_column(Integer, nullable=False)
 
     workout: Mapped["Workouts_table"] = relationship(back_populates="exercises_in_workout")
     exercise: Mapped["exercises_table"] = relationship(back_populates="exercises_in_workout")
     sets: Mapped[list["sets_table"]] = relationship(
         back_populates="exercise_in_workout",
         cascade="all, delete-orphan",
-        order_by="sets_table.set_number",
+        order_by="sets_table.set_number",    
     )
-
 
 class sets_table(Base):
     __tablename__ = "sets_in_exercise"
