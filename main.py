@@ -1,17 +1,20 @@
-from fastapi import FastAPI, HTTPException, Request, status, Depends
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from starlette.exceptions import HTTPException as starletteHTTPException
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
 from fastapi.staticfiles import StaticFiles
-from typing import Annotated
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-from database import Base, engine, get_db
-from models import Users_table, Workouts_table, sets_table, exercises_table, exercises_in_workout_table
+from database import Base, engine
 from routers import users, workouts, sets, exercises, exercises_in_workout
 
-Base.metadata.create_all(bind=engine)
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(_app:FastAPI):
+    #startapp
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    yield
+    #shutdown
+    await engine.dispose()
+
+app = FastAPI(lifespan=lifespan)
 
 app.mount("/frontend", StaticFiles(directory="frontend"), name="frontend")
 
