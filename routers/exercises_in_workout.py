@@ -2,7 +2,7 @@ from fastapi import APIRouter, HTTPException, status, Depends
 from schemas.exercises_in_workout_schemas import exercise_in_workout_Create, exercise_in_workout_response, exercise_in_workout_update
 from typing import Annotated
 from sqlalchemy import select
-from sqlalchemy.orm import Session
+from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
 from models import Workouts_table, exercises_table, exercises_in_workout_table
 
@@ -10,29 +10,29 @@ router = APIRouter()
 
 #gets:
 @router.get("/workouts/{workout_id}/workout-exercises", response_model=list[exercise_in_workout_response])
-def get_exercises_in_workout(workout_id : int, db : Annotated[Session, Depends(get_db)]):
+async def get_exercises_in_workout(workout_id : int, db : Annotated[AsyncSession, Depends(get_db)]):
 
-    result = db.execute(select(Workouts_table).where(Workouts_table.id == workout_id))
+    result = await db.execute(select(Workouts_table).where(Workouts_table.id == workout_id))
     workout_exist = result.scalars().first()
 
     if not workout_exist:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="workout not found")
     else:
-        result = db.execute(select(exercises_in_workout_table).where(exercises_in_workout_table.workout_id == workout_id))
+        result = await db.execute(select(exercises_in_workout_table).where(exercises_in_workout_table.workout_id == workout_id))
         exercises = result.scalars().all()
         return exercises
 
 
 #posts:
 @router.post("/workouts/{workout_id}/workout-exercises", response_model=exercise_in_workout_response, status_code=status.HTTP_201_CREATED)
-def create_exercise_in_workout(workout_id : int, exercise : exercise_in_workout_Create ,db : Annotated[Session, Depends(get_db)]):
+async def create_exercise_in_workout(workout_id : int, exercise : exercise_in_workout_Create ,db : Annotated[AsyncSession, Depends(get_db)]):
 
-    result = db.execute(select(Workouts_table).where(Workouts_table.id == workout_id))
+    result = await db.execute(select(Workouts_table).where(Workouts_table.id == workout_id))
     workout = result.scalars().first()
     if not workout:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="workout not found")
 
-    result = db.execute(select(exercises_table).where(exercises_table.id == exercise.exercise_id))
+    result = await db.execute(select(exercises_table).where(exercises_table.id == exercise.exercise_id))
     exercise_exist = result.scalars().first()
     if not exercise_exist:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="exercise not found, please add it first")
@@ -40,7 +40,7 @@ def create_exercise_in_workout(workout_id : int, exercise : exercise_in_workout_
     if exercise_exist.user_id is not None and exercise_exist.user_id != workout.user_id:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="exercise not found")
 
-    result = db.execute(select(exercises_in_workout_table).where(exercise.placement_in_workout == exercises_in_workout_table.placement_in_workout, workout_id == exercises_in_workout_table.workout_id))
+    result = await db.execute(select(exercises_in_workout_table).where(exercise.placement_in_workout == exercises_in_workout_table.placement_in_workout, workout_id == exercises_in_workout_table.workout_id))
     if result.scalars().first():
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="exercise in this placement already exists")
     
@@ -51,17 +51,17 @@ def create_exercise_in_workout(workout_id : int, exercise : exercise_in_workout_
     )
 
     db.add(new_exercise)
-    db.commit()
-    db.refresh(new_exercise)
+    await db.commit()
+    await db.refresh(new_exercise)
 
     return new_exercise
 
 
 #patch
 @router.patch("/workout-exercises/{workout_exercise_id}", response_model=exercise_in_workout_response)
-def update_exercise_in_workout_partial(workout_exercise_id : int, new_data : exercise_in_workout_update, db : Annotated[Session, Depends(get_db)]):
+async def update_exercise_in_workout_partial(workout_exercise_id : int, new_data : exercise_in_workout_update, db : Annotated[AsyncSession, Depends(get_db)]):
 
-    result = db.execute(select(exercises_in_workout_table).where(exercises_in_workout_table.id == workout_exercise_id))
+    result = await db.execute(select(exercises_in_workout_table).where(exercises_in_workout_table.id == workout_exercise_id))
     exercise = result.scalars().first()
     if not exercise:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="exercise not found")
@@ -69,7 +69,7 @@ def update_exercise_in_workout_partial(workout_exercise_id : int, new_data : exe
     new_data = new_data.model_dump(exclude_none=True)
 
     if "placement_in_workout" in new_data:
-        result = db.execute(select(exercises_in_workout_table).where(
+        result = await db.execute(select(exercises_in_workout_table).where(
             exercises_in_workout_table.workout_id == exercise.workout_id,
             exercises_in_workout_table.placement_in_workout == new_data["placement_in_workout"],
             exercises_in_workout_table.id != workout_exercise_id,
@@ -79,20 +79,20 @@ def update_exercise_in_workout_partial(workout_exercise_id : int, new_data : exe
 
     for field, value in new_data.items():
         setattr(exercise, field, value)
-    db.commit()
-    db.refresh(exercise)
+    await db.commit()
+    await db.refresh(exercise)
 
     return exercise
 
 
 #delete
 @router.delete("/workout-exercises/{workout_exercise_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_exercise_in_workout(workout_exercise_id : int, db : Annotated[Session, Depends(get_db)]):
+async def delete_exercise_in_workout(workout_exercise_id : int, db : Annotated[AsyncSession, Depends(get_db)]):
 
-    result = db.execute(select(exercises_in_workout_table).where(exercises_in_workout_table.id == workout_exercise_id))
+    result = await db.execute(select(exercises_in_workout_table).where(exercises_in_workout_table.id == workout_exercise_id))
     exercise = result.scalars().first()
     if not exercise:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="exercise not found")
 
-    db.delete(exercise)
-    db.commit()
+    await db.delete(exercise)
+    await db.commit()
