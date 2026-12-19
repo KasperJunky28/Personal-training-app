@@ -1,10 +1,10 @@
 <!doctype html>
-<html lang="he" dir="rtl">
+<html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>התחברות | יומן אימונים</title>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Hebrew:wght@400;500;700&display=swap">
+  <title>Log in | Training Log</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;700&display=swap">
   <link rel="stylesheet" href="/frontend/login.css">
 </head>
 <body>
@@ -13,20 +13,20 @@
       <span class="brand-mark">
         <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4M6.5 7v10M17.5 7v10M21 10v4M6.5 12h11"/></svg>
       </span>
-      <span>יומן אימונים</span>
+      <span>Training Log</span>
     </div>
 
     <div class="content">
-      <h1>התחברות</h1>
+      <h1>Log in</h1>
 
       <!-- Server error: remove "hidden" to show it -->
-      <p class="alert" id="form-error" role="alert" hidden>האימייל או הסיסמה לא נכונים.</p>
+      <p class="alert" id="form-error" role="alert" hidden>The email or password is incorrect.</p>
 
       <!-- method="post" keeps the password out of the URL if the form is sent without JS -->
       <form class="form" id="login-form" method="post">
         <div class="field">
-          <label for="email">אימייל</label>
-          <div class="control" dir="ltr">
+          <label for="email">Email</label>
+          <div class="control">
             <input id="email" name="email" type="email" autocomplete="email" aria-describedby="email-error" required>
           </div>
           <!-- Field error: remove "hidden" and set aria-invalid="true" on the input -->
@@ -34,11 +34,11 @@
         </div>
 
         <div class="field">
-          <label for="password">סיסמה</label>
-          <div class="control" dir="ltr">
+          <label for="password">Password</label>
+          <div class="control">
             <input id="password" name="password" type="password" autocomplete="current-password" aria-describedby="password-error" required>
             <!-- aria-pressed="true" switches to the crossed-out eye -->
-            <button class="toggle-password" id="toggle-password" type="button" aria-label="הצגת הסיסמה" aria-pressed="false">
+            <button class="toggle-password" id="toggle-password" type="button" aria-label="Show password" aria-pressed="false">
               <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
                 <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/>
                 <circle cx="12" cy="12" r="3"/>
@@ -49,12 +49,12 @@
           <span class="field-error" id="password-error" hidden></span>
         </div>
 
-        <button class="submit" type="submit">להתחבר</button>
+        <button class="submit" type="submit">Log in</button>
       </form>
 
       <div class="signup">
-        <p>עוד אין לך חשבון?</p>
-        <button class="create-account" id="create-account" type="button">יצירת משתמש חדש</button>
+        <p>Don't have an account yet?</p>
+        <button class="create-account" id="create-account" type="button">Create an account</button>
       </div>
     </div>
   </main>
