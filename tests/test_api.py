@@ -1,0 +1,497 @@
+"""Checks for every endpoint of the API.
+
+Run from the project folder:
+    uv run pytest          # short summary
+    uv run pytest -v       # one line per test
+
+alice and bob are two signed-up, logged-in users (see conftest.py).
+Most tests check that alice can use her own data and that bob is refused.
+"""
+import re
+from datetime import timedelta
+
+import jwt
+import pytest
+
+from auth import create_access_token
+from config import settings
+from main import app
+
+
+# ---------------------------------------------------------------- helpers
+
+def bearer(token):
+    return {"Authorization": f"Bearer {token}"}
+
+
+def make_exercise(client, user, title="Curl", body_part="biceps"):
+    response = client.post(f"/exercises?user_id={user['id']}", json={"title": title, "body_part": body_part}, headers=user["headers"])
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def make_workout(client, user, title="Legs"):
+    response = client.post(f"/users/{user['id']}/workouts", json={"title": title, "date": "2026-12-15T18:00:00"}, headers=user["headers"])
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def add_to_workout(client, user, workout, exercise, placement=1):
+    response = client.post(f"/workouts/{workout['id']}/workout-exercises",
+                           json={"exercise_id": exercise["id"], "placement_in_workout": placement}, headers=user["headers"])
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+SET_BODY = {"set_number": 1, "weight": 80, "reps": 8, "rep_goal": 8, "resting_time": 90}
+
+
+def make_set(client, user, workout_exercise):
+    response = client.post(f"/workout-exercises/{workout_exercise['id']}/sets", json=SET_BODY, headers=user["headers"])
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+# ---------------------------------------------------------------- sign-up
+
+def test_sign_up_creates_user(client, user_row):
+    response = client.post("/users", json={"first_name": "Noam", "last_name": "Levi", "email": "Noam@Example.com", "password": "secret123"})
+
+    assert response.status_code == 201
+    assert "password" not in response.json()
+    row = user_row(response.json()["id"])
+    assert row.password.startswith("$argon2"), "password should be stored hashed"
+    assert row.email == "noam@example.com", "email should be stored in lower case"
+
+
+def test_sign_up_same_email_in_other_case_is_rejected(client, alice):
+    response = client.post("/users", json={"first_name": "A", "last_name": "B", "email": "ALICE@example.com", "password": "secret123"})
+    assert response.status_code == 400
+
+
+@pytest.mark.parametrize("change", [
+    {"password": "short"},
+    {"email": "not-an-email"},
+    {"first_name": ""},
+    {"last_name": "x" * 51},
+], ids=["password under 8 chars", "bad email", "empty first name", "last name too long"])
+def test_sign_up_with_bad_data_is_rejected(client, change):
+    body = {"first_name": "Noam", "last_name": "Levi", "email": "noam@example.com", "password": "secret123", **change}
+    assert client.post("/users", json=body).status_code == 422
+
+
+# ---------------------------------------------------------------- login
+
+def test_login_returns_token_with_user_id_and_expiry(client, alice):
+    response = client.post("/users/token", data={"username": "alice@example.com", "password": "secret123"})
+
+    assert response.status_code == 200
+    assert response.json()["token_type"] == "bearer"
+    payload = jwt.decode(response.json()["access_token"], settings.secret_key.get_secret_value(), algorithms=[settings.algorithm])
+    assert payload["sub"] == str(alice["id"])
+    assert "exp" in payload
+
+
+def test_login_email_is_case_insensitive(client, alice):
+    response = client.post("/users/token", data={"username": "ALICE@EXAMPLE.COM", "password": "secret123"})
+    assert response.status_code == 200
+
+
+@pytest.mark.parametrize("username, password", [
+    ("alice@example.com", "wrongpass1"),
+    ("nobody@example.com", "secret123"),
+], ids=["wrong password", "unknown email"])
+def test_login_with_wrong_details_is_rejected(client, alice, username, password):
+    assert client.post("/users/token", data={"username": username, "password": password}).status_code == 401
+
+
+def test_login_without_password_is_rejected(client, alice):
+    assert client.post("/users/token", data={"username": "alice@example.com"}).status_code == 422
+
+
+def test_login_needs_form_data_not_json(client, alice):
+    assert client.post("/users/token", json={"username": "alice@example.com", "password": "secret123"}).status_code == 422
+
+
+# ---------------------------------------------------------------- tokens and /users/me
+
+def test_me_returns_the_logged_in_user(client, alice):
+    response = client.get("/users/me", headers=alice["headers"])
+    assert response.status_code == 200
+    assert response.json()["id"] == alice["id"]
+
+
+BAD_TOKENS = {
+    "no token": lambda user_id: None,
+    "garbage": lambda user_id: "abc",
+    "expired": lambda user_id: create_access_token({"sub": str(user_id)}, timedelta(minutes=-1)),
+    "signed with another key": lambda user_id: jwt.encode({"sub": str(user_id), "exp": 9999999999}, "another-key-that-is-long-enough-for-hs256!", algorithm="HS256"),
+    "no expiry": lambda user_id: jwt.encode({"sub": str(user_id)}, settings.secret_key.get_secret_value(), algorithm=settings.algorithm),
+    "user that doesn't exist": lambda user_id: create_access_token({"sub": "999"}),
+    "sub is not a number": lambda user_id: create_access_token({"sub": "alice"}),
+}
+
+
+@pytest.mark.parametrize("make_token", BAD_TOKENS.values(), ids=BAD_TOKENS.keys())
+def test_me_with_bad_token_is_rejected(client, alice, make_token):
+    token = make_token(alice["id"])
+    headers = bearer(token) if token else {}
+    assert client.get("/users/me", headers=headers).status_code == 401
+
+
+# ---------------------------------------------------------------- users
+
+def test_users_list_shows_only_yourself(client, alice, bob):
+    response = client.get("/users", headers=alice["headers"])
+    assert response.status_code == 200
+    assert [user["id"] for user in response.json()] == [alice["id"]]
+
+
+def test_get_own_user(client, alice):
+    response = client.get(f"/users/{alice['id']}", headers=alice["headers"])
+    assert response.status_code == 200
+    assert response.json()["email"] == "alice@example.com"
+
+
+def test_get_another_user_is_forbidden(client, alice, bob):
+    assert client.get(f"/users/{bob['id']}", headers=alice["headers"]).status_code == 403
+
+
+def test_get_missing_user_is_forbidden_not_404(client, alice):
+    # 403 and not 404, so nobody can find out which user ids exist
+    assert client.get("/users/999", headers=alice["headers"]).status_code == 403
+
+
+def test_put_own_profile(client, alice):
+    response = client.put(f"/users/{alice['id']}", json={"first_name": "Alicia", "last_name": "Cohen"}, headers=alice["headers"])
+    assert response.status_code == 200
+    saved = client.get("/users/me", headers=alice["headers"]).json()
+    assert (saved["first_name"], saved["last_name"]) == ("Alicia", "Cohen")
+
+
+def test_put_another_users_profile_is_forbidden(client, alice, bob):
+    response = client.put(f"/users/{alice['id']}", json={"first_name": "X", "last_name": "Y"}, headers=bob["headers"])
+    assert response.status_code == 403
+    assert client.get("/users/me", headers=alice["headers"]).json()["first_name"] == "Alice"
+
+
+def test_put_needs_both_names(client, alice):
+    assert client.put(f"/users/{alice['id']}", json={"first_name": "Alicia"}, headers=alice["headers"]).status_code == 422
+    assert client.put(f"/users/{alice['id']}", json={"first_name": "", "last_name": "Cohen"}, headers=alice["headers"]).status_code == 422
+
+
+def test_patch_changes_only_the_fields_sent(client, alice):
+    response = client.patch(f"/users/{alice['id']}", json={"last_name": "Cohen"}, headers=alice["headers"])
+    assert response.status_code == 200
+    saved = client.get("/users/me", headers=alice["headers"]).json()
+    assert (saved["first_name"], saved["last_name"]) == ("Alice", "Cohen")
+
+
+def test_patch_cannot_change_email(client, alice):
+    client.patch(f"/users/{alice['id']}", json={"email": "hack@example.com"}, headers=alice["headers"])
+    assert client.get("/users/me", headers=alice["headers"]).json()["email"] == "alice@example.com"
+
+
+def test_patch_another_users_profile_is_forbidden(client, alice, bob):
+    assert client.patch(f"/users/{alice['id']}", json={"first_name": "X"}, headers=bob["headers"]).status_code == 403
+
+
+def test_delete_another_user_is_forbidden(client, alice, bob, user_row):
+    assert client.delete(f"/users/{alice['id']}", headers=bob["headers"]).status_code == 403
+    assert user_row(alice["id"]) is not None
+
+
+def test_delete_own_account(client, alice, user_row):
+    assert client.delete(f"/users/{alice['id']}", headers=alice["headers"]).status_code == 204
+    assert user_row(alice["id"]) is None
+    # the token is still valid on its own, but its user is gone
+    assert client.get("/users/me", headers=alice["headers"]).status_code == 401
+
+
+def test_delete_account_that_has_data(client, alice, public_exercise):
+    workout = make_workout(client, alice)
+    make_set(client, alice, add_to_workout(client, alice, workout, make_exercise(client, alice)))
+
+    assert client.delete(f"/users/{alice['id']}", headers=alice["headers"]).status_code == 204
+
+
+# ---------------------------------------------------------------- exercises
+
+def test_exercises_list_without_user_id_shows_public_only(client, alice, public_exercise):
+    make_exercise(client, alice)
+    response = client.get("/exercises", headers=alice["headers"])
+    assert response.status_code == 200
+    assert [exercise["id"] for exercise in response.json()] == [public_exercise["id"]]
+
+
+def test_exercises_list_with_own_user_id_shows_public_and_own(client, alice, bob, public_exercise):
+    mine = make_exercise(client, alice)
+    make_exercise(client, bob, title="Secret")
+    response = client.get(f"/exercises?user_id={alice['id']}", headers=alice["headers"])
+    assert sorted(exercise["id"] for exercise in response.json()) == sorted([public_exercise["id"], mine["id"]])
+
+
+def test_exercises_list_of_another_user_is_forbidden(client, alice, bob):
+    assert client.get(f"/exercises?user_id={bob['id']}", headers=alice["headers"]).status_code == 403
+
+
+def test_create_own_exercise(client, alice):
+    exercise = make_exercise(client, alice)
+    assert exercise["user_id"] == alice["id"]
+
+
+def test_create_public_exercise_is_forbidden(client, alice):
+    assert client.post("/exercises", json={"title": "Bench", "body_part": "chest"}, headers=alice["headers"]).status_code == 403
+
+
+def test_create_exercise_for_another_user_is_forbidden(client, alice, bob):
+    response = client.post(f"/exercises?user_id={bob['id']}", json={"title": "X", "body_part": "y"}, headers=alice["headers"])
+    assert response.status_code == 403
+
+
+def test_create_exercise_with_taken_title_is_rejected(client, alice, public_exercise):
+    make_exercise(client, alice, title="Curl")
+    assert client.post(f"/exercises?user_id={alice['id']}", json={"title": "Curl", "body_part": "arms"}, headers=alice["headers"]).status_code == 400
+    assert client.post(f"/exercises?user_id={alice['id']}", json={"title": "Squat", "body_part": "legs"}, headers=alice["headers"]).status_code == 400
+
+
+def test_two_users_can_have_the_same_private_title(client, alice, bob):
+    make_exercise(client, alice, title="Curl")
+    make_exercise(client, bob, title="Curl")
+
+
+def test_get_exercise_by_id(client, alice, bob, public_exercise):
+    mine = make_exercise(client, alice)
+    theirs = make_exercise(client, bob, title="Secret")
+
+    assert client.get(f"/exercises/{public_exercise['id']}", headers=alice["headers"]).status_code == 200
+    assert client.get(f"/exercises/{mine['id']}", headers=alice["headers"]).status_code == 200
+    # another user's private exercise is hidden, as if it didn't exist
+    assert client.get(f"/exercises/{theirs['id']}", headers=alice["headers"]).status_code == 404
+    assert client.get("/exercises/999", headers=alice["headers"]).status_code == 404
+
+
+def test_patch_own_exercise(client, alice):
+    mine = make_exercise(client, alice)
+    response = client.patch(f"/exercises/{mine['id']}", json={"body_part": "arms"}, headers=alice["headers"])
+    assert response.status_code == 200
+    assert response.json()["body_part"] == "arms"
+    assert response.json()["title"] == "Curl"
+
+
+def test_patch_exercise_to_taken_title_is_rejected(client, alice, public_exercise):
+    mine = make_exercise(client, alice)
+    assert client.patch(f"/exercises/{mine['id']}", json={"title": "Squat"}, headers=alice["headers"]).status_code == 400
+
+
+def test_patch_exercise_of_another_user_or_public_is_refused(client, alice, bob, public_exercise):
+    theirs = make_exercise(client, bob, title="Secret")
+    assert client.patch(f"/exercises/{theirs['id']}", json={"body_part": "x"}, headers=alice["headers"]).status_code == 404
+    assert client.patch(f"/exercises/{public_exercise['id']}", json={"body_part": "x"}, headers=alice["headers"]).status_code == 403
+
+
+def test_delete_own_unused_exercise(client, alice):
+    mine = make_exercise(client, alice)
+    assert client.delete(f"/exercises/{mine['id']}", headers=alice["headers"]).status_code == 204
+    assert client.get(f"/exercises/{mine['id']}", headers=alice["headers"]).status_code == 404
+
+
+def test_delete_exercise_used_in_a_workout_is_rejected(client, alice):
+    mine = make_exercise(client, alice)
+    add_to_workout(client, alice, make_workout(client, alice), mine)
+    assert client.delete(f"/exercises/{mine['id']}", headers=alice["headers"]).status_code == 409
+
+
+def test_delete_exercise_of_another_user_or_public_is_refused(client, alice, bob, public_exercise):
+    theirs = make_exercise(client, bob, title="Secret")
+    assert client.delete(f"/exercises/{theirs['id']}", headers=alice["headers"]).status_code == 404
+    assert client.delete(f"/exercises/{public_exercise['id']}", headers=alice["headers"]).status_code == 403
+    assert client.get(f"/exercises/{theirs['id']}", headers=bob["headers"]).status_code == 200
+
+
+# ---------------------------------------------------------------- workouts
+
+def test_create_and_list_own_workouts(client, alice):
+    workout = make_workout(client, alice)
+    assert workout["user_id"] == alice["id"]
+    response = client.get(f"/users/{alice['id']}/workouts", headers=alice["headers"])
+    assert [w["id"] for w in response.json()] == [workout["id"]]
+
+
+def test_workouts_of_another_user_are_forbidden(client, alice, bob):
+    make_workout(client, alice)
+    assert client.get(f"/users/{alice['id']}/workouts", headers=bob["headers"]).status_code == 403
+    response = client.post(f"/users/{alice['id']}/workouts", json={"title": "X", "date": "2026-12-15T18:00:00"}, headers=bob["headers"])
+    assert response.status_code == 403
+
+
+def test_create_workout_needs_a_date(client, alice):
+    response = client.post(f"/users/{alice['id']}/workouts", json={"title": "Legs"}, headers=alice["headers"])
+    assert response.status_code == 422
+
+
+def test_patch_own_workout(client, alice):
+    workout = make_workout(client, alice)
+    response = client.patch(f"/workouts/{workout['id']}", json={"title": "Leg day"}, headers=alice["headers"])
+    assert response.status_code == 200
+    assert response.json()["title"] == "Leg day"
+
+
+def test_patch_workout_of_another_user_or_missing_is_404(client, alice, bob):
+    workout = make_workout(client, alice)
+    assert client.patch(f"/workouts/{workout['id']}", json={"title": "X"}, headers=bob["headers"]).status_code == 404
+    assert client.patch("/workouts/999", json={"title": "X"}, headers=alice["headers"]).status_code == 404
+
+
+def test_delete_workout(client, alice, bob):
+    workout = make_workout(client, alice)
+    assert client.delete(f"/workouts/{workout['id']}", headers=bob["headers"]).status_code == 404
+    assert client.delete(f"/workouts/{workout['id']}", headers=alice["headers"]).status_code == 204
+    assert client.get(f"/users/{alice['id']}/workouts", headers=alice["headers"]).json() == []
+
+
+def test_delete_workout_that_has_exercises_and_sets(client, alice, public_exercise):
+    workout = make_workout(client, alice)
+    make_set(client, alice, add_to_workout(client, alice, workout, public_exercise))
+
+    assert client.delete(f"/workouts/{workout['id']}", headers=alice["headers"]).status_code == 204
+
+
+# ---------------------------------------------------------------- exercises in a workout
+
+def test_add_exercises_to_own_workout(client, alice, public_exercise):
+    workout = make_workout(client, alice)
+    add_to_workout(client, alice, workout, public_exercise, placement=1)
+    add_to_workout(client, alice, workout, make_exercise(client, alice), placement=2)
+
+    response = client.get(f"/workouts/{workout['id']}/workout-exercises", headers=alice["headers"])
+    assert response.status_code == 200
+    assert len(response.json()) == 2
+
+
+def test_add_exercise_to_a_taken_placement_is_rejected(client, alice, public_exercise):
+    workout = make_workout(client, alice)
+    add_to_workout(client, alice, workout, public_exercise, placement=1)
+    response = client.post(f"/workouts/{workout['id']}/workout-exercises",
+                           json={"exercise_id": make_exercise(client, alice)["id"], "placement_in_workout": 1}, headers=alice["headers"])
+    assert response.status_code == 400
+
+
+def test_add_another_users_private_exercise_is_rejected(client, alice, bob):
+    workout = make_workout(client, alice)
+    theirs = make_exercise(client, bob, title="Secret")
+    response = client.post(f"/workouts/{workout['id']}/workout-exercises",
+                           json={"exercise_id": theirs["id"], "placement_in_workout": 1}, headers=alice["headers"])
+    assert response.status_code == 404
+
+
+def test_add_missing_exercise_is_rejected(client, alice):
+    workout = make_workout(client, alice)
+    response = client.post(f"/workouts/{workout['id']}/workout-exercises",
+                           json={"exercise_id": 999, "placement_in_workout": 1}, headers=alice["headers"])
+    assert response.status_code == 404
+
+
+def test_another_users_workout_exercises_are_hidden(client, alice, bob, public_exercise):
+    workout = make_workout(client, alice)
+    add_to_workout(client, alice, workout, public_exercise)
+    url = f"/workouts/{workout['id']}/workout-exercises"
+
+    assert client.get(url, headers=bob["headers"]).status_code == 404
+    assert client.post(url, json={"exercise_id": public_exercise["id"], "placement_in_workout": 2}, headers=bob["headers"]).status_code == 404
+
+
+def test_patch_workout_exercise_placement(client, alice, bob, public_exercise):
+    workout = make_workout(client, alice)
+    first = add_to_workout(client, alice, workout, public_exercise, placement=1)
+    add_to_workout(client, alice, workout, make_exercise(client, alice), placement=2)
+    url = f"/workout-exercises/{first['id']}"
+
+    assert client.patch(url, json={"placement_in_workout": 3}, headers=alice["headers"]).json()["placement_in_workout"] == 3
+    assert client.patch(url, json={"placement_in_workout": 2}, headers=alice["headers"]).status_code == 400
+    assert client.patch(url, json={"placement_in_workout": 5}, headers=bob["headers"]).status_code == 404
+
+
+def test_delete_workout_exercise(client, alice, bob, public_exercise):
+    workout_exercise = add_to_workout(client, alice, make_workout(client, alice), public_exercise)
+    url = f"/workout-exercises/{workout_exercise['id']}"
+
+    assert client.delete(url, headers=bob["headers"]).status_code == 404
+    assert client.delete(url, headers=alice["headers"]).status_code == 204
+    assert client.delete(url, headers=alice["headers"]).status_code == 404
+
+
+# ---------------------------------------------------------------- sets
+
+@pytest.fixture
+def workout_exercise(client, alice, public_exercise):
+    return add_to_workout(client, alice, make_workout(client, alice), public_exercise)
+
+
+def test_add_and_list_sets(client, alice, workout_exercise):
+    new_set = make_set(client, alice, workout_exercise)
+    response = client.get(f"/workout-exercises/{workout_exercise['id']}/sets", headers=alice["headers"])
+    assert response.status_code == 200
+    assert [s["id"] for s in response.json()] == [new_set["id"]]
+
+
+@pytest.mark.parametrize("change", [{"reps": 0}, {"set_number": 0}, {"weight": -5}], ids=["reps 0", "set number 0", "negative weight"])
+def test_add_set_with_bad_values_is_rejected(client, alice, workout_exercise, change):
+    response = client.post(f"/workout-exercises/{workout_exercise['id']}/sets", json={**SET_BODY, **change}, headers=alice["headers"])
+    assert response.status_code == 422
+
+
+def test_another_users_sets_are_hidden(client, alice, bob, workout_exercise):
+    make_set(client, alice, workout_exercise)
+    url = f"/workout-exercises/{workout_exercise['id']}/sets"
+    assert client.get(url, headers=bob["headers"]).status_code == 404
+    assert client.post(url, json=SET_BODY, headers=bob["headers"]).status_code == 404
+
+
+def test_patch_set(client, alice, bob, workout_exercise):
+    url = f"/sets/{make_set(client, alice, workout_exercise)['id']}"
+
+    response = client.patch(url, json={"weight": 82.5}, headers=alice["headers"])
+    assert response.status_code == 200
+    assert response.json()["weight"] == 82.5
+    assert response.json()["reps"] == 8
+
+    # null for a required field is ignored instead of crashing
+    response = client.patch(url, json={"reps": None}, headers=alice["headers"])
+    assert response.status_code == 200
+    assert response.json()["reps"] == 8
+
+    assert client.patch(url, json={"weight": 1}, headers=bob["headers"]).status_code == 404
+
+
+def test_delete_set(client, alice, bob, workout_exercise):
+    url = f"/sets/{make_set(client, alice, workout_exercise)['id']}"
+
+    assert client.delete(url, headers=bob["headers"]).status_code == 404
+    assert client.delete(url, headers=alice["headers"]).status_code == 204
+    assert client.delete(url, headers=alice["headers"]).status_code == 404
+
+
+# ---------------------------------------------------------------- every endpoint needs a token
+
+OPEN_ENDPOINTS = {("POST", "/users"), ("POST", "/users/token")}  # sign-up and login
+ENDPOINTS = [(method.upper(), path) for path, operations in app.openapi()["paths"].items() for method in operations]
+
+
+@pytest.mark.parametrize("method, path", ENDPOINTS, ids=[f"{m} {p}" for m, p in ENDPOINTS])
+def test_endpoint_without_token(client, method, path):
+    url = re.sub(r"\{[^}]+\}", "1", path)  # fill every {id} with 1
+    response = client.request(method, url)
+    if (method, path) in OPEN_ENDPOINTS:
+        assert response.status_code == 422  # open, just missing its body
+    else:
+        assert response.status_code == 401
+
+
+# ---------------------------------------------------------------- pages
+
+def test_login_page_is_served(client):
+    response = client.get("/login")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert client.get("/frontend/login.css").status_code == 200
