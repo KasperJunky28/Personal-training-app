@@ -1,3 +1,5 @@
+/* Shared by the login and sign-up pages */
+
 :root {
   --blue: #1d2bd8;
   --blue-dark: #1620ac;
@@ -39,7 +41,8 @@ button {
   cursor: pointer;
 }
 
-button:focus-visible {
+button:focus-visible,
+a:focus-visible {
   outline: 3px solid var(--blue-light);
   outline-offset: 2px;
 }
@@ -164,6 +167,26 @@ h1 {
   font-size: 17px;
 }
 
+/* First and last name side by side */
+.field-row {
+  display: grid;
+  /* minmax(0, ...) lets the columns shrink below the inputs' default width */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 22px 16px; /* rows like the rest of the form, a smaller gap between columns */
+}
+
+/* On very narrow screens the names stack */
+@media (max-width: 380px) {
+  .field-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.field-hint {
+  color: var(--muted);
+  font-size: 15px;
+}
+
 .field-error {
   color: var(--error);
   font-size: 15px;
@@ -203,7 +226,13 @@ h1 {
   background: var(--blue-dark);
 }
 
-.signup {
+/* While the form is being sent */
+.submit:disabled {
+  background: var(--blue-light);
+  cursor: progress;
+}
+
+.switch-page {
   display: flex;
   flex-direction: column;
   gap: 12px;
@@ -211,13 +240,18 @@ h1 {
   border-top: 1px solid #d9dbe3;
 }
 
-.signup p {
+.switch-page p {
   margin: 0;
   color: var(--muted);
 }
 
-.create-account {
+/* A link that looks like a button */
+.button-outline {
   height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
   border: 1px solid var(--blue);
   border-radius: var(--radius);
   background: #fff;
@@ -226,8 +260,28 @@ h1 {
   font-weight: 700;
 }
 
-.create-account:hover {
+.button-outline:hover {
   background: #eceeff;
+}
+
+/* Side by side (the form and the art fit next to each other: 520px + 560px).
+   The page is exactly the window's height and only the form side scrolls,
+   so the art, and the plate in it, stay the same size and place on every page,
+   however long the form is. */
+@media (min-width: 1080px) {
+  body {
+    height: 100vh;
+    overflow: hidden;
+    /* one row, so both sides get the window's height instead of the taller side's height */
+    flex-wrap: nowrap;
+  }
+
+  .panel {
+    overflow-y: auto;
+    /* keep room for the scrollbar even when there isn't one,
+       so the form sits in the same place on short and long pages */
+    scrollbar-gutter: stable;
+  }
 }
 
 /* ---------- Weight plate ---------- */

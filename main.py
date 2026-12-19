@@ -17,11 +17,25 @@ async def lifespan(_app:FastAPI):
 
 app = FastAPI(lifespan=lifespan)
 
-app.mount("/frontend", StaticFiles(directory="frontend"), name="frontend")
+# "no-cache" makes the browser ask the server before reusing a saved copy of a page,
+# so changes to the frontend files show up on a normal reload
+NO_CACHE = {"Cache-Control": "no-cache"}
+
+class NoCacheStaticFiles(StaticFiles):
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers.update(NO_CACHE)
+        return response
+
+app.mount("/frontend", NoCacheStaticFiles(directory="frontend"), name="frontend")
 
 @app.get("/login", include_in_schema=False)
 async def login_page():
-    return FileResponse("frontend/login.html")
+    return FileResponse("frontend/login.html", headers=NO_CACHE)
+
+@app.get("/signup", include_in_schema=False)
+async def signup_page():
+    return FileResponse("frontend/signup.html", headers=NO_CACHE)
 
 app.include_router(users.router, prefix="/users", tags=["users"])
 app.include_router(exercises.router, prefix="/exercises", tags=["exercises"])

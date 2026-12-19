@@ -1,126 +1,175 @@
 <!doctype html>
 <html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Log in | Training Log</title>
-  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;700&display=swap">
-  <link rel="stylesheet" href="/frontend/login.css">
-</head>
-<body>
-  <main class="panel">
-    <div class="brand">
-      <span class="brand-mark">
-        <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10v4M6.5 7v10M17.5 7v10M21 10v4M6.5 12h11"/></svg>
-      </span>
-      <span>Training Log</span>
-    </div>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Log in | Training Log</title>
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;700&display=swap"
+    />
+    <link rel="stylesheet" href="/frontend/auth.css" />
+    <script src="/frontend/login.js" defer></script>
+  </head>
+  <body>
+    <main class="panel">
+      <div class="brand">
+        <span class="brand-mark">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3 10v4M6.5 7v10M17.5 7v10M21 10v4M6.5 12h11" />
+          </svg>
+        </span>
+        <span>Training Log</span>
+      </div>
 
-    <div class="content">
-      <h1>Log in</h1>
+      <div class="content">
+        <h1>Log in</h1>
 
-      <!-- Server error: remove "hidden" to show it -->
-      <p class="alert" id="form-error" role="alert" hidden>The email or password is incorrect.</p>
+        <!-- Server error: remove "hidden" to show it -->
+        <p class="alert" id="form-error" role="alert" hidden>
+          The email or password is incorrect.
+        </p>
 
-      <!-- method="post" keeps the password out of the URL if the form is sent without JS -->
-      <form class="form" id="login-form" method="post">
-        <div class="field">
-          <label for="email">Email</label>
-          <div class="control">
-            <input id="email" name="email" type="email" autocomplete="email" aria-describedby="email-error" required>
+        <!-- method="post" keeps the password out of the URL if the form is sent without JS -->
+        <!-- novalidate: login.js shows its own error messages instead of the browser's pop-ups -->
+        <form class="form" id="login-form" method="post" novalidate>
+          <div class="field">
+            <label for="email">Email</label>
+            <div class="control">
+              <input
+                id="email"
+                name="email"
+                type="email"
+                autocomplete="email"
+                aria-describedby="email-error"
+                required
+              />
+            </div>
+            <!-- Field error: remove "hidden" and set aria-invalid="true" on the input -->
+            <span class="field-error" id="email-error" hidden></span>
           </div>
-          <!-- Field error: remove "hidden" and set aria-invalid="true" on the input -->
-          <span class="field-error" id="email-error" hidden></span>
-        </div>
 
-        <div class="field">
-          <label for="password">Password</label>
-          <div class="control">
-            <input id="password" name="password" type="password" autocomplete="current-password" aria-describedby="password-error" required>
-            <!-- aria-pressed="true" switches to the crossed-out eye -->
-            <button class="toggle-password" id="toggle-password" type="button" aria-label="Show password" aria-pressed="false">
-              <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/>
-                <circle cx="12" cy="12" r="3"/>
-                <path class="slash" d="M4 20L20 4"/>
-              </svg>
-            </button>
+          <div class="field">
+            <label for="password">Password</label>
+            <div class="control">
+              <input
+                id="password"
+                name="password"
+                type="password"
+                autocomplete="current-password"
+                aria-describedby="password-error"
+                required
+              />
+              <!-- aria-pressed="true" switches to the crossed-out eye -->
+              <button
+                class="toggle-password"
+                id="toggle-password"
+                type="button"
+                aria-label="Show password"
+                aria-pressed="false"
+              >
+                <svg class="icon" viewBox="0 0 24 24" aria-hidden="true">
+                  <path
+                    d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"
+                  />
+                  <circle cx="12" cy="12" r="3" />
+                  <path class="slash" d="M4 20L20 4" />
+                </svg>
+              </button>
+            </div>
+            <span class="field-error" id="password-error" hidden></span>
           </div>
-          <span class="field-error" id="password-error" hidden></span>
+
+          <button class="submit" type="submit">Log in</button>
+        </form>
+
+        <div class="switch-page">
+          <p>Don't have an account yet?</p>
+          <a class="button-outline" href="/signup">Create an account</a>
         </div>
+      </div>
+    </main>
 
-        <button class="submit" type="submit">Log in</button>
-      </form>
+    <!-- Decorative weight plate -->
+    <div class="art" aria-hidden="true">
+      <div class="plate">
+        <svg viewBox="0 0 1000 1000">
+          <defs>
+            <linearGradient id="rim" x1="0.15" y1="0.1" x2="0.85" y2="0.9">
+              <stop offset="0" stop-color="#7a86ff" />
+              <stop offset="0.5" stop-color="#2c3ae4" />
+              <stop offset="1" stop-color="#1520a6" />
+            </linearGradient>
+            <linearGradient id="face" x1="0.15" y1="0.1" x2="0.85" y2="0.9">
+              <stop offset="0" stop-color="#3a49f0" />
+              <stop offset="1" stop-color="#1e2bd2" />
+            </linearGradient>
+            <linearGradient id="dish" x1="0.15" y1="0.1" x2="0.85" y2="0.9">
+              <stop offset="0" stop-color="#1823b6" />
+              <stop offset="1" stop-color="#2b39e2" />
+            </linearGradient>
+            <linearGradient id="hub" x1="0.15" y1="0.1" x2="0.85" y2="0.9">
+              <stop offset="0" stop-color="#5664fa" />
+              <stop offset="1" stop-color="#1a26c2" />
+            </linearGradient>
+          </defs>
+          <circle cx="536" cy="544" r="492" fill="#131e9e" />
+          <circle cx="500" cy="500" r="492" fill="url(#rim)" />
+          <circle cx="500" cy="500" r="476" fill="url(#face)" />
+        </svg>
 
-      <div class="signup">
-        <p>Don't have an account yet?</p>
-        <button class="create-account" id="create-account" type="button">Create an account</button>
+        <div class="sheen"></div>
+
+        <svg viewBox="0 0 1000 1000">
+          <circle cx="500" cy="500" r="408" fill="url(#hub)" />
+          <circle cx="500" cy="500" r="400" fill="url(#dish)" />
+
+          <!-- The three grip holes -->
+          <g class="grip">
+            <path
+              class="grip-edge"
+              d="M439.3 236.9A270 270 0 0 1 703.8 322.9"
+            />
+            <path
+              class="grip-wall"
+              d="M439.3 236.9A270 270 0 0 1 703.8 322.9"
+            />
+            <path
+              class="grip-hole"
+              d="M439.3 236.9A270 270 0 0 1 703.8 322.9"
+            />
+          </g>
+          <g class="grip">
+            <path class="grip-edge" d="M758.2 578.9A270 270 0 0 1 551.5 765" />
+            <path class="grip-wall" d="M758.2 578.9A270 270 0 0 1 551.5 765" />
+            <path class="grip-hole" d="M758.2 578.9A270 270 0 0 1 551.5 765" />
+          </g>
+          <g class="grip">
+            <path
+              class="grip-edge"
+              d="M302.5 684.1A270 270 0 0 1 244.7 412.1"
+            />
+            <path
+              class="grip-wall"
+              d="M302.5 684.1A270 270 0 0 1 244.7 412.1"
+            />
+            <path
+              class="grip-hole"
+              d="M302.5 684.1A270 270 0 0 1 244.7 412.1"
+            />
+          </g>
+
+          <circle cx="510" cy="514" r="164" fill="#1520a6" />
+          <circle cx="500" cy="500" r="162" fill="url(#hub)" />
+          <circle cx="500" cy="500" r="152" fill="url(#face)" />
+        </svg>
+
+        <div class="steel steel-outer"></div>
+        <div class="steel-gap"></div>
+        <div class="steel steel-bar"></div>
+        <div class="steel steel-inner"></div>
+        <div class="steel-center"></div>
       </div>
     </div>
-  </main>
-
-  <!-- Decorative weight plate -->
-  <div class="art" aria-hidden="true">
-    <div class="plate">
-      <svg viewBox="0 0 1000 1000">
-        <defs>
-          <linearGradient id="rim" x1="0.15" y1="0.1" x2="0.85" y2="0.9">
-            <stop offset="0" stop-color="#7a86ff"/>
-            <stop offset="0.5" stop-color="#2c3ae4"/>
-            <stop offset="1" stop-color="#1520a6"/>
-          </linearGradient>
-          <linearGradient id="face" x1="0.15" y1="0.1" x2="0.85" y2="0.9">
-            <stop offset="0" stop-color="#3a49f0"/>
-            <stop offset="1" stop-color="#1e2bd2"/>
-          </linearGradient>
-          <linearGradient id="dish" x1="0.15" y1="0.1" x2="0.85" y2="0.9">
-            <stop offset="0" stop-color="#1823b6"/>
-            <stop offset="1" stop-color="#2b39e2"/>
-          </linearGradient>
-          <linearGradient id="hub" x1="0.15" y1="0.1" x2="0.85" y2="0.9">
-            <stop offset="0" stop-color="#5664fa"/>
-            <stop offset="1" stop-color="#1a26c2"/>
-          </linearGradient>
-        </defs>
-        <circle cx="536" cy="544" r="492" fill="#131e9e"/>
-        <circle cx="500" cy="500" r="492" fill="url(#rim)"/>
-        <circle cx="500" cy="500" r="476" fill="url(#face)"/>
-      </svg>
-
-      <div class="sheen"></div>
-
-      <svg viewBox="0 0 1000 1000">
-        <circle cx="500" cy="500" r="408" fill="url(#hub)"/>
-        <circle cx="500" cy="500" r="400" fill="url(#dish)"/>
-
-        <!-- The three grip holes -->
-        <g class="grip">
-          <path class="grip-edge" d="M439.3 236.9A270 270 0 0 1 703.8 322.9"/>
-          <path class="grip-wall" d="M439.3 236.9A270 270 0 0 1 703.8 322.9"/>
-          <path class="grip-hole" d="M439.3 236.9A270 270 0 0 1 703.8 322.9"/>
-        </g>
-        <g class="grip">
-          <path class="grip-edge" d="M758.2 578.9A270 270 0 0 1 551.5 765"/>
-          <path class="grip-wall" d="M758.2 578.9A270 270 0 0 1 551.5 765"/>
-          <path class="grip-hole" d="M758.2 578.9A270 270 0 0 1 551.5 765"/>
-        </g>
-        <g class="grip">
-          <path class="grip-edge" d="M302.5 684.1A270 270 0 0 1 244.7 412.1"/>
-          <path class="grip-wall" d="M302.5 684.1A270 270 0 0 1 244.7 412.1"/>
-          <path class="grip-hole" d="M302.5 684.1A270 270 0 0 1 244.7 412.1"/>
-        </g>
-
-        <circle cx="510" cy="514" r="164" fill="#1520a6"/>
-        <circle cx="500" cy="500" r="162" fill="url(#hub)"/>
-        <circle cx="500" cy="500" r="152" fill="url(#face)"/>
-      </svg>
-
-      <div class="steel steel-outer"></div>
-      <div class="steel-gap"></div>
-      <div class="steel steel-bar"></div>
-      <div class="steel steel-inner"></div>
-      <div class="steel-center"></div>
-    </div>
-  </div>
-</body>
+  </body>
 </html>

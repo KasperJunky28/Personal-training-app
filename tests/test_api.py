@@ -494,4 +494,12 @@ def test_login_page_is_served(client):
     response = client.get("/login")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
-    assert client.get("/frontend/login.css").status_code == 200
+    assert client.get("/frontend/auth.css").status_code == 200
+    assert client.get("/frontend/login.js").status_code == 200
+
+
+def test_signup_page_is_served(client):
+    response = client.get("/signup")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+    assert client.get("/frontend/signup.js").status_code == 200
