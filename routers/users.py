@@ -9,48 +9,28 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio  import AsyncSession 
 from datetime import timedelta
 from fastapi.security import OAuth2PasswordRequestForm
-from auth import create_access_token, hash_password, oauth2_scheme, verify_access_token, verify_password
+from auth import create_access_token, hash_password, oauth2_scheme, verify_access_token, verify_password, current_user
 from config import settings
 
 router = APIRouter()
 
 #gets:
 @router.get("", response_model=list[UserResponse])
-async def get_users(db : Annotated[AsyncSession, Depends(get_db)]):
-    result = await db.execute(select(Users_table))
-    users = result.scalars().all()
-    return users
+async def get_users(current_user : current_user):
+    # users can't see each other, so the list holds only the logged-in user
+    return [current_user]
 
 @router.get("/me", response_model=UserResponse)
-async def get_current_user(token : Annotated[str, Depends(oauth2_scheme)], db : Annotated[AsyncSession, Depends(get_db)]):
-    credentials_exception = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials", headers={"WWW-Authenticate":"Bearer"})
-
-    user_id = verify_access_token(token)
-    if user_id is None:
-        raise credentials_exception
-
-    try:
-        user_id = int(user_id)
-    except ValueError:
-        raise credentials_exception
-
-    result = await db.execute(select(Users_table).where(Users_table.id == user_id))
-    user = result.scalars().first()
-
-    if not user:
-        raise credentials_exception
-
-    return user
+async def get_current_user(current_user : current_user):
+    return current_user
 
 @router.get("/{user_id}" , response_model=UserResponse)
-async def get_user(user_id : int, db : Annotated[AsyncSession, Depends(get_db)]):
-    result = await db.execute(select(Users_table).where(Users_table.id == user_id))
-    existing_user = result.scalars().first()
+async def get_user(user_id : int, current_user : current_user):
 
-    if existing_user:
-        return existing_user
-    else:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="user not found")
+    if user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not Authorized")
+
+    return current_user
 
 #posts:
 @router.post("" , response_model=UserResponse, status_code=status.HTTP_201_CREATED)
@@ -60,13 +40,13 @@ async def create_user(user : UserCreate, db : Annotated[AsyncSession, Depends(ge
 
     if existing_user:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="User already exists")
-    else:
-        new_user = Users_table(
-            first_name = user.first_name,
-            last_name = user.last_name,
-            email = user.email.lower(),
-            password = hash_password(user.password)
-        )
+
+    new_user = Users_table(
+        first_name = user.first_name,
+        last_name = user.last_name,
+        email = user.email.lower(),
+        password = hash_password(user.password)
+    )
     db.add(new_user)
     await db.commit()
     await db.refresh(new_user)
@@ -87,52 +67,46 @@ async def login_for_access_token(form_data : Annotated[OAuth2PasswordRequestForm
 
 #puts:
 @router.put("/{user_id}" , response_model=UserResponse)
-async def update_user_full(user_id : int,  new_data : UserPut, db : Annotated[AsyncSession, Depends(get_db)]):
-    
-    result = await db.execute(select(Users_table).where(Users_table.id == user_id))
-    existing_user = result.scalars().first()
+async def update_user_full(user_id : int,  new_data : UserPut, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
-    if not existing_user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    else:
-        existing_user.first_name = new_data.first_name
-        existing_user.last_name = new_data.last_name
-        #not updating email because is the main validator for an account, we dont want an email to change
+    if user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not Authorized")
+
+
+    current_user.first_name = new_data.first_name
+    current_user.last_name = new_data.last_name
+    #not updating email because is the main validator for an account, we dont want an email to change
         
     await db.commit()
-    await db.refresh(existing_user)
+    await db.refresh(current_user)
 
-    return existing_user
+    return current_user
 
 
 #patches:
 @router.patch("/{user_id}" , response_model=UserResponse)
-async def update_user_partial(user_id : int,  new_data : UserUpdate, db : Annotated[AsyncSession, Depends(get_db)]):
-    
-    result = await db.execute(select(Users_table).where(Users_table.id == user_id))
-    existing_user = result.scalars().first()
+async def update_user_partial(user_id : int,  new_data : UserUpdate, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
-    if not existing_user:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
-    else:
-        new_data = new_data.model_dump(exclude_none=True)
-        for field, value in new_data.items():
-            setattr(existing_user, field, value)
+    if user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not Authorized")
+
+    new_data = new_data.model_dump(exclude_none=True)
+    for field, value in new_data.items():
+        setattr(current_user, field, value)
+
     await db.commit()
-    await db.refresh(existing_user)
+    await db.refresh(current_user)
 
-    return existing_user
+    return current_user
 
 
 #deletes:
 @router.delete("/{user_id}", status_code=status.HTTP_204_NO_CONTENT)
 #check what happens if you dont add a status code 204
-async def delete_user(user_id : int, db : Annotated[AsyncSession, Depends(get_db)]):
-    result = await db.execute(select(Users_table).where(Users_table.id == user_id))
-    existing_user = result.scalars().first()
+async def delete_user(user_id : int, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
-    if existing_user:
-        await db.delete(existing_user)
-        await db.commit()
-    else:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="user not found")
+    if user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not Authorized")
+
+    await db.delete(current_user)
+    await db.commit()

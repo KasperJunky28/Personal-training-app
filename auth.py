@@ -3,6 +3,12 @@ import jwt
 from fastapi.security import OAuth2PasswordBearer
 from pwdlib import PasswordHash
 from config import settings
+from typing import Annotated
+from fastapi import Depends, HTTPException, status
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+from models import *
+from database import get_db
 
 password_hash = PasswordHash.recommended()
 
@@ -38,3 +44,25 @@ def verify_access_token(token : str) -> str|None:
         return None
 
     return payload["sub"]
+
+async def get_current_user(token : Annotated[str, Depends(oauth2_scheme)], db : Annotated[AsyncSession, Depends(get_db)]) -> Users_table:
+    credentials_exception = HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Could not validate credentials", headers={"WWW-Authenticate":"Bearer"})
+
+    user_id = verify_access_token(token)
+    if user_id is None:
+        raise credentials_exception
+
+    try:
+        user_id = int(user_id)
+    except ValueError:
+        raise credentials_exception
+
+    result = await db.execute(select(Users_table).where(Users_table.id == user_id))
+    user = result.scalars().first()
+
+    if not user:
+        raise credentials_exception
+
+    return user
+
+current_user = Annotated[Users_table, Depends(get_current_user)]

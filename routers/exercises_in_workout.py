@@ -5,14 +5,16 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
 from models import Workouts_table, exercises_table, exercises_in_workout_table
+from auth import current_user
 
 router = APIRouter()
 
 #gets:
 @router.get("/workouts/{workout_id}/workout-exercises", response_model=list[exercise_in_workout_response])
-async def get_exercises_in_workout(workout_id : int, db : Annotated[AsyncSession, Depends(get_db)]):
+async def get_exercises_in_workout(workout_id : int, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
-    result = await db.execute(select(Workouts_table).where(Workouts_table.id == workout_id))
+    # another user's workout is reported as not found
+    result = await db.execute(select(Workouts_table).where(Workouts_table.id == workout_id, Workouts_table.user_id == current_user.id))
     workout_exist = result.scalars().first()
 
     if not workout_exist:
@@ -25,9 +27,9 @@ async def get_exercises_in_workout(workout_id : int, db : Annotated[AsyncSession
 
 #posts:
 @router.post("/workouts/{workout_id}/workout-exercises", response_model=exercise_in_workout_response, status_code=status.HTTP_201_CREATED)
-async def create_exercise_in_workout(workout_id : int, exercise : exercise_in_workout_Create ,db : Annotated[AsyncSession, Depends(get_db)]):
+async def create_exercise_in_workout(workout_id : int, exercise : exercise_in_workout_Create, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
-    result = await db.execute(select(Workouts_table).where(Workouts_table.id == workout_id))
+    result = await db.execute(select(Workouts_table).where(Workouts_table.id == workout_id, Workouts_table.user_id == current_user.id))
     workout = result.scalars().first()
     if not workout:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="workout not found")
@@ -59,9 +61,10 @@ async def create_exercise_in_workout(workout_id : int, exercise : exercise_in_wo
 
 #patch
 @router.patch("/workout-exercises/{workout_exercise_id}", response_model=exercise_in_workout_response)
-async def update_exercise_in_workout_partial(workout_exercise_id : int, new_data : exercise_in_workout_update, db : Annotated[AsyncSession, Depends(get_db)]):
+async def update_exercise_in_workout_partial(workout_exercise_id : int, new_data : exercise_in_workout_update, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
-    result = await db.execute(select(exercises_in_workout_table).where(exercises_in_workout_table.id == workout_exercise_id))
+    # the join reaches the workout, to check who owns it
+    result = await db.execute(select(exercises_in_workout_table).join(exercises_in_workout_table.workout).where(exercises_in_workout_table.id == workout_exercise_id, Workouts_table.user_id == current_user.id))
     exercise = result.scalars().first()
     if not exercise:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="exercise not found")
@@ -87,9 +90,9 @@ async def update_exercise_in_workout_partial(workout_exercise_id : int, new_data
 
 #delete
 @router.delete("/workout-exercises/{workout_exercise_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_exercise_in_workout(workout_exercise_id : int, db : Annotated[AsyncSession, Depends(get_db)]):
+async def delete_exercise_in_workout(workout_exercise_id : int, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
-    result = await db.execute(select(exercises_in_workout_table).where(exercises_in_workout_table.id == workout_exercise_id))
+    result = await db.execute(select(exercises_in_workout_table).join(exercises_in_workout_table.workout).where(exercises_in_workout_table.id == workout_exercise_id, Workouts_table.user_id == current_user.id))
     exercise = result.scalars().first()
     if not exercise:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="exercise not found")
