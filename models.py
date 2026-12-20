@@ -27,6 +27,8 @@ class Workouts_table(Base):
         back_populates="workout",
         cascade="all, delete-orphan",
         order_by="workout_days_table.weekday",
+        # load the days together with the workout (every workout response includes them)
+        lazy="selectin",
     )
     exercises_in_workout: Mapped[list["exercises_in_workout_table"]] = relationship(
         back_populates="workout",

@@ -4,7 +4,7 @@ from typing import Annotated
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
-from models import Users_table, Workouts_table
+from models import Users_table, Workouts_table, workout_days_table
 from auth import current_user
 
 router = APIRouter()
@@ -30,7 +30,8 @@ async def create_workout(user_id : int, workout : workoutCreate, current_user : 
 
     new_workout = Workouts_table(
         user_id = user_id,
-        title = workout.title
+        title = workout.title,
+        days = [workout_days_table(weekday=day) for day in workout.days]
     )
 
     db.add(new_workout)
@@ -51,6 +52,9 @@ async def update_workout_partial(workout_id : int, new_data : workoutUpdate, cur
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="workout not found")
 
     new_data = new_data.model_dump(exclude_none=True)
+    # days are rows in their own table, so they can't be set like a normal field
+    if "days" in new_data:
+        workout.days = [workout_days_table(weekday=day) for day in new_data.pop("days")]
     for field, value in new_data.items():
         setattr(workout, field, value)
     await db.commit()

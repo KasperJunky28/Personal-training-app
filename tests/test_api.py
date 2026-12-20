@@ -34,8 +34,9 @@ def make_exercise(client, user, title="Curl", body_part="biceps"):
     return response.json()
 
 
-def make_workout(client, user, title="Legs"):
-    response = client.post(f"/users/{user['id']}/workouts", json={"title": title}, headers=user["headers"])
+def make_workout(client, user, title="Legs", days=None):
+    body = {"title": title} if days is None else {"title": title, "days": days}
+    response = client.post(f"/users/{user['id']}/workouts", json=body, headers=user["headers"])
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -331,7 +332,7 @@ def test_workouts_of_another_user_are_forbidden(client, alice, bob):
 
 def test_workout_has_no_date(client, alice):
     workout = make_workout(client, alice)
-    assert set(workout) == {"id", "user_id", "title"}
+    assert set(workout) == {"id", "user_id", "title", "days"}
 
 
 @pytest.mark.parametrize("body", [{}, {"title": ""}])
@@ -368,8 +369,60 @@ def test_delete_workout_that_has_exercises_and_sets(client, alice, public_exerci
 
 
 
-# ---------------------------------------------------------------- workout days (database rules)
-# The API for days comes in step 1.3, so these tests write to the database directly.
+# ---------------------------------------------------------------- workout days
+
+def test_create_workout_with_days(client, alice):
+    workout = make_workout(client, alice, days=[4, 0])
+    assert workout["days"] == [0, 4]    # always sorted, Sunday first
+
+
+def test_create_workout_without_days(client, alice):
+    assert make_workout(client, alice)["days"] == []
+
+
+@pytest.mark.parametrize("days", [[7], [-1], [0, 0], ["sunday"], 3])
+def test_create_workout_with_bad_days_is_rejected(client, alice, days):
+    response = client.post(f"/users/{alice['id']}/workouts", json={"title": "X", "days": days}, headers=alice["headers"])
+    assert response.status_code == 422
+
+
+def test_workout_list_includes_days(client, alice):
+    make_workout(client, alice, "Push", days=[0, 4])
+    make_workout(client, alice, "Pull", days=[3])
+    response = client.get(f"/users/{alice['id']}/workouts", headers=alice["headers"])
+    assert [(w["title"], w["days"]) for w in response.json()] == [("Push", [0, 4]), ("Pull", [3])]
+
+
+def test_patch_days_replaces_them(client, db, alice):
+    workout = make_workout(client, alice, days=[0, 4])
+    response = client.patch(f"/workouts/{workout['id']}", json={"days": [5, 4]}, headers=alice["headers"])
+    assert response.status_code == 200
+    assert response.json()["days"] == [4, 5]
+    assert read_days(db, workout["id"]) == [4, 5]
+
+
+def test_patch_empty_days_clears_them(client, db, alice):
+    workout = make_workout(client, alice, days=[0, 4])
+    response = client.patch(f"/workouts/{workout['id']}", json={"days": []}, headers=alice["headers"])
+    assert response.json()["days"] == []
+    assert read_days(db, workout["id"]) == []
+
+
+def test_patch_title_keeps_days(client, alice):
+    workout = make_workout(client, alice, days=[0, 4])
+    response = client.patch(f"/workouts/{workout['id']}", json={"title": "Push 1"}, headers=alice["headers"])
+    assert response.json()["days"] == [0, 4]
+
+
+@pytest.mark.parametrize("days", [[7], [1, 1]])
+def test_patch_bad_days_is_rejected(client, db, alice, days):
+    workout = make_workout(client, alice, days=[0])
+    response = client.patch(f"/workouts/{workout['id']}", json={"days": days}, headers=alice["headers"])
+    assert response.status_code == 422
+    assert read_days(db, workout["id"]) == [0]
+
+
+# The tests below write to the database directly, to check the rules the database itself enforces.
 
 def add_days(db, workout_id, *weekdays):
     async def add():
