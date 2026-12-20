@@ -48,7 +48,7 @@ def add_to_workout(client, user, workout, exercise, placement=1):
     return response.json()
 
 
-SET_BODY = {"set_number": 1, "weight": 80, "reps": 8, "rep_goal": 8, "resting_time": 90}
+SET_BODY = {"set_number": 1, "rep_goal": 8, "weight": 80, "resting_time": 90}
 
 
 def make_set(client, user, workout_exercise, **change):
@@ -489,8 +489,8 @@ def test_get_whole_workout(client, alice, public_exercise):
     # added out of order on purpose: the response must follow placement and set number
     second = add_to_workout(client, alice, workout, public_exercise, placement=2)
     first = add_to_workout(client, alice, workout, bench, placement=1)
-    make_set(client, alice, first, set_number=2, reps=6)
-    make_set(client, alice, first, set_number=1, reps=8)
+    make_set(client, alice, first, set_number=2, rep_goal=6)
+    make_set(client, alice, first, set_number=1, rep_goal=8)
 
     response = client.get(f"/workouts/{workout['id']}", headers=alice["headers"])
     assert response.status_code == 200
@@ -502,8 +502,8 @@ def test_get_whole_workout(client, alice, public_exercise):
     assert [e["placement_in_workout"] for e in exercises] == [1, 2]
     assert exercises[0]["exercise"] == {"id": bench["id"], "title": "Bench press", "body_part": "chest", "user_id": alice["id"]}
     assert exercises[1]["exercise"]["title"] == "Squat"
-    assert [(s["set_number"], s["reps"]) for s in exercises[0]["sets"]] == [(1, 8), (2, 6)]
-    assert exercises[1]["sets"] == []
+    assert [(s["set_number"], s["rep_goal"]) for s in exercises[0]["planned_sets"]] == [(1, 8), (2, 6)]
+    assert exercises[1]["planned_sets"] == []
 
 
 def test_get_empty_workout(client, alice):
@@ -582,11 +582,23 @@ def test_delete_workout_exercise(client, alice, bob, public_exercise):
     assert client.delete(url, headers=alice["headers"]).status_code == 404
 
 
-# ---------------------------------------------------------------- sets
+# ---------------------------------------------------------------- planned sets
 
 @pytest.fixture
 def workout_exercise(client, alice, public_exercise):
     return add_to_workout(client, alice, make_workout(client, alice), public_exercise)
+
+
+def test_planned_set_has_no_reps(client, alice, workout_exercise):
+    new_set = make_set(client, alice, workout_exercise)
+    assert set(new_set) == {"id", "exercise_in_workout_id", "set_number", "rep_goal", "weight", "resting_time"}
+
+
+def test_planned_set_needs_only_number_and_rep_goal(client, alice, workout_exercise):
+    response = client.post(f"/workout-exercises/{workout_exercise['id']}/sets",
+                           json={"set_number": 1, "rep_goal": 12}, headers=alice["headers"])
+    assert response.status_code == 201
+    assert (response.json()["weight"], response.json()["resting_time"]) == (None, None)
 
 
 def test_add_and_list_sets(client, alice, workout_exercise):
@@ -596,7 +608,8 @@ def test_add_and_list_sets(client, alice, workout_exercise):
     assert [s["id"] for s in response.json()] == [new_set["id"]]
 
 
-@pytest.mark.parametrize("change", [{"reps": 0}, {"set_number": 0}, {"weight": -5}], ids=["reps 0", "set number 0", "negative weight"])
+@pytest.mark.parametrize("change", [{"rep_goal": 0}, {"set_number": 0}, {"weight": -5}, {"resting_time": -1}],
+                         ids=["rep goal 0", "set number 0", "negative weight", "negative rest"])
 def test_add_set_with_bad_values_is_rejected(client, alice, workout_exercise, change):
     response = client.post(f"/workout-exercises/{workout_exercise['id']}/sets", json={**SET_BODY, **change}, headers=alice["headers"])
     assert response.status_code == 422
@@ -615,12 +628,16 @@ def test_patch_set(client, alice, bob, workout_exercise):
     response = client.patch(url, json={"weight": 82.5}, headers=alice["headers"])
     assert response.status_code == 200
     assert response.json()["weight"] == 82.5
-    assert response.json()["reps"] == 8
+    assert response.json()["rep_goal"] == 8
 
     # null for a required field is ignored instead of crashing
-    response = client.patch(url, json={"reps": None}, headers=alice["headers"])
+    response = client.patch(url, json={"rep_goal": None}, headers=alice["headers"])
     assert response.status_code == 200
-    assert response.json()["reps"] == 8
+    assert response.json()["rep_goal"] == 8
+
+    # null for an optional field clears it (no weight = bodyweight)
+    response = client.patch(url, json={"weight": None}, headers=alice["headers"])
+    assert response.json()["weight"] is None
 
     assert client.patch(url, json={"weight": 1}, headers=bob["headers"]).status_code == 404
 

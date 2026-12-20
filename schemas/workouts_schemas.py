@@ -1,7 +1,7 @@
 from typing import Annotated
 from pydantic import AfterValidator, BaseModel, ConfigDict, Field, field_validator
 from schemas.exercises_schemas import ExerciseResponse
-from schemas.sets_schemas import setResponse
+from schemas.planned_sets_schemas import plannedSetResponse
 
 def no_duplicate_days(days : list[int]) -> list[int]:
     if len(set(days)) != len(days):
@@ -39,11 +39,11 @@ class workoutUpdate(BaseModel):
 # ---- the whole workout in one response (GET /workouts/{id})
 
 class workoutExerciseFull(BaseModel):
-    """One exercise in the workout, with the exercise's details and its sets."""
+    """One exercise in the workout, with the exercise's details and its planned sets."""
     id : int                      # the exercise-in-workout id (used by /workout-exercises/{id} routes)
     placement_in_workout : int
     exercise : ExerciseResponse
-    sets : list[setResponse]
+    planned_sets : list[plannedSetResponse]
 
     model_config = ConfigDict(from_attributes=True)
 

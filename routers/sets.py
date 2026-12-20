@@ -1,16 +1,16 @@
 from fastapi import APIRouter, HTTPException, status, Depends
-from schemas.sets_schemas import setCreate, setResponse, setUpdate
+from schemas.planned_sets_schemas import plannedSetCreate, plannedSetResponse, plannedSetUpdate
 from typing import Annotated
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
-from models import Workouts_table, exercises_in_workout_table, sets_table
+from models import Workouts_table, exercises_in_workout_table, planned_sets_table
 from auth import current_user
 
 router = APIRouter()
 
 #gets:
-@router.get("/workout-exercises/{workout_exercise_id}/sets", response_model=list[setResponse])
+@router.get("/workout-exercises/{workout_exercise_id}/sets", response_model=list[plannedSetResponse])
 async def get_sets_in_exercise(workout_exercise_id : int, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
     # the join reaches the workout, to check who owns it
@@ -20,12 +20,12 @@ async def get_sets_in_exercise(workout_exercise_id : int, current_user : current
     if not exercise_exist:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="exercise not found")
     else:
-        result = await db.execute(select(sets_table).where(sets_table.exercise_in_workout_id == workout_exercise_id))
+        result = await db.execute(select(planned_sets_table).where(planned_sets_table.exercise_in_workout_id == workout_exercise_id))
         return result.scalars().all()
 
 #posts:
-@router.post("/workout-exercises/{workout_exercise_id}/sets", response_model=setResponse, status_code=status.HTTP_201_CREATED)
-async def create_set_in_exercise(workout_exercise_id : int, set : setCreate, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
+@router.post("/workout-exercises/{workout_exercise_id}/sets", response_model=plannedSetResponse, status_code=status.HTTP_201_CREATED)
+async def create_set_in_exercise(workout_exercise_id : int, set : plannedSetCreate, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
     result = await db.execute(select(exercises_in_workout_table).join(exercises_in_workout_table.workout).where(exercises_in_workout_table.id == workout_exercise_id, Workouts_table.user_id == current_user.id))
     exercise = result.scalars().first()
@@ -33,13 +33,12 @@ async def create_set_in_exercise(workout_exercise_id : int, set : setCreate, cur
     if not exercise:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="exercise not found")
     else:
-        new_set = sets_table(
+        new_set = planned_sets_table(
             exercise_in_workout_id = workout_exercise_id,
             set_number = set.set_number,
-            resting_time = set.resting_time,
+            rep_goal = set.rep_goal,
             weight = set.weight,
-            reps = set.reps,
-            rep_goal = set.rep_goal
+            resting_time = set.resting_time
         )
 
     db.add(new_set)
@@ -50,16 +49,16 @@ async def create_set_in_exercise(workout_exercise_id : int, set : setCreate, cur
 
 
 #patch
-@router.patch("/sets/{set_id}", response_model=setResponse)
-async def update_set_in_exercise_partial(set_id : int, new_data : setUpdate, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
+@router.patch("/sets/{set_id}", response_model=plannedSetResponse)
+async def update_set_in_exercise_partial(set_id : int, new_data : plannedSetUpdate, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
     # set -> exercise in workout -> workout, to check who owns it
-    result = await db.execute(select(sets_table).join(sets_table.exercise_in_workout).join(exercises_in_workout_table.workout).where(sets_table.id == set_id, Workouts_table.user_id == current_user.id))
+    result = await db.execute(select(planned_sets_table).join(planned_sets_table.exercise_in_workout).join(exercises_in_workout_table.workout).where(planned_sets_table.id == set_id, Workouts_table.user_id == current_user.id))
     set = result.scalars().first()
     if not set:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="set not found")
 
-    REQUIRED_FIELDS = {"set_number", "reps", "rep_goal"}
+    REQUIRED_FIELDS = {"set_number", "rep_goal"}
     new_data = new_data.model_dump(exclude_unset=True)
     for field, value in new_data.items():
         if value is None and field in REQUIRED_FIELDS:
@@ -76,7 +75,7 @@ async def update_set_in_exercise_partial(set_id : int, new_data : setUpdate, cur
 @router.delete("/sets/{set_id}", status_code=status.HTTP_204_NO_CONTENT)
 async def delete_set_in_exercise(set_id : int, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
-    result = await db.execute(select(sets_table).join(sets_table.exercise_in_workout).join(exercises_in_workout_table.workout).where(sets_table.id == set_id, Workouts_table.user_id == current_user.id))
+    result = await db.execute(select(planned_sets_table).join(planned_sets_table.exercise_in_workout).join(exercises_in_workout_table.workout).where(planned_sets_table.id == set_id, Workouts_table.user_id == current_user.id))
     set = result.scalars().first()
     if not set:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="set not found")

@@ -74,22 +74,23 @@ class exercises_in_workout_table(Base):
 
     workout: Mapped["Workouts_table"] = relationship(back_populates="exercises_in_workout")
     exercise: Mapped["exercises_table"] = relationship(back_populates="exercises_in_workout")
-    sets: Mapped[list["sets_table"]] = relationship(
+    planned_sets: Mapped[list["planned_sets_table"]] = relationship(
         back_populates="exercise_in_workout",
         cascade="all, delete-orphan",
-        order_by="sets_table.set_number",    
+        order_by="planned_sets_table.set_number",
     )
 
-class sets_table(Base):
-    __tablename__ = "sets_in_exercise"
+class planned_sets_table(Base):
+    """The target for one set in a workout's plan. What was actually done goes in logged sets (Phase 3)."""
+    __tablename__ = "planned_sets"
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     exercise_in_workout_id: Mapped[int] = mapped_column(
         ForeignKey("exercises_in_workout.id"), nullable=False, index=True)
     set_number: Mapped[int] = mapped_column(Integer, nullable=False)
-    resting_time: Mapped[float | None] = mapped_column(Float, nullable=True)
-    weight: Mapped[float | None] = mapped_column(Float, nullable=True)
-    reps: Mapped[int] = mapped_column(Integer, nullable=False)
     rep_goal: Mapped[int] = mapped_column(Integer, nullable=False)
+    # optional targets: no weight = bodyweight, no resting_time = no rest timer
+    weight: Mapped[float | None] = mapped_column(Float, nullable=True)
+    resting_time: Mapped[float | None] = mapped_column(Float, nullable=True)
 
-    exercise_in_workout: Mapped["exercises_in_workout_table"] = relationship(back_populates="sets")
+    exercise_in_workout: Mapped["exercises_in_workout_table"] = relationship(back_populates="planned_sets")

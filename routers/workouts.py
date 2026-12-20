@@ -31,7 +31,7 @@ async def get_workout(workout_id : int, current_user : current_user, db : Annota
         .where(Workouts_table.id == workout_id, Workouts_table.user_id == current_user.id)
         .options(
             selectinload(Workouts_table.exercises_in_workout).selectinload(exercises_in_workout_table.exercise),
-            selectinload(Workouts_table.exercises_in_workout).selectinload(exercises_in_workout_table.sets),
+            selectinload(Workouts_table.exercises_in_workout).selectinload(exercises_in_workout_table.planned_sets),
         )
     )
     workout = result.scalars().first()
