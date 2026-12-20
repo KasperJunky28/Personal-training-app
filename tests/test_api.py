@@ -9,17 +9,20 @@ Most tests check that alice can use her own data and that bob is refused.
 """
 import asyncio
 import re
-from datetime import timedelta
+from datetime import datetime, timedelta
 
 import jwt
 import pytest
+from pydantic import ValidationError
 from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 
 from auth import create_access_token
 from config import settings
 from main import app
-from models import workout_days_table
+from models import logged_sets_table, sessions_table, workout_days_table
+from schemas.logged_sets_schemas import loggedSetCreate
+from schemas.sessions_schemas import sessionResponse
 
 
 # ---------------------------------------------------------------- helpers
@@ -654,6 +657,134 @@ def test_delete_set(client, alice, bob, workout_exercise):
     assert client.delete(url, headers=bob["headers"]).status_code == 404
     assert client.delete(url, headers=alice["headers"]).status_code == 204
     assert client.delete(url, headers=alice["headers"]).status_code == 404
+
+
+# ---------------------------------------------------------------- sessions and logged sets (database)
+# The session routes come in steps 3.3-3.7, so these tests write to the database directly.
+
+START = datetime(2026, 12, 20, 18, 5)
+END = datetime(2026, 12, 20, 19, 10)
+
+
+def add_session(db, user_id, workout_id, title="Push 1", started_at=START, finished_at=None):
+    async def add():
+        async with db() as s:
+            row = sessions_table(user_id=user_id, workout_id=workout_id, workout_title=title,
+                                 started_at=started_at, finished_at=finished_at)
+            s.add(row)
+            await s.commit()
+            return row.id
+    return asyncio.run(add())
+
+
+def add_logged_set(db, session_id, slot_id, exercise_id, set_number=1, reps=8, weight=80):
+    async def add():
+        async with db() as s:
+            row = logged_sets_table(session_id=session_id, exercise_in_workout_id=slot_id, exercise_id=exercise_id,
+                                    set_number=set_number, reps=reps, weight=weight)
+            s.add(row)
+            await s.commit()
+            return row.id
+    return asyncio.run(add())
+
+
+def read_rows(db, table, **where):
+    async def query():
+        async with db() as s:
+            result = await s.execute(select(table).filter_by(**where))
+            return result.scalars().all()
+    return asyncio.run(query())
+
+
+@pytest.fixture
+def slot(client, alice, public_exercise):
+    """A workout with one exercise in it; returns the workout and the exercise-in-workout."""
+    workout = make_workout(client, alice, "Push 1")
+    return workout, add_to_workout(client, alice, workout, public_exercise)
+
+
+def test_session_is_saved(client, db, alice, slot):
+    workout, _ = slot
+    in_progress = add_session(db, alice["id"], workout["id"])
+    finished = add_session(db, alice["id"], workout["id"], finished_at=END)
+
+    rows = {row.id: row for row in read_rows(db, sessions_table, user_id=alice["id"])}
+    assert (rows[in_progress].workout_title, rows[in_progress].started_at, rows[in_progress].finished_at) == ("Push 1", START, None)
+    assert rows[finished].finished_at == END
+
+
+def test_session_without_workout_is_allowed(client, db, alice):
+    # what a session looks like after its workout is deleted (step 3.8)
+    session_id = add_session(db, alice["id"], None)
+    assert read_rows(db, sessions_table, id=session_id)[0].workout_id is None
+
+
+@pytest.mark.parametrize("missing", ["title", "started_at"])
+def test_session_needs_title_and_start(client, db, alice, slot, missing):
+    with pytest.raises(IntegrityError):
+        add_session(db, alice["id"], slot[0]["id"], **{missing: None})
+
+
+def test_session_response_marks_times_as_utc():
+    body = sessionResponse(id=1, user_id=1, workout_title="X", started_at=START).model_dump(mode="json")
+    assert body["started_at"] in ("2026-12-20T18:05:00Z", "2026-12-20T18:05:00+00:00")
+    assert body["finished_at"] is None
+
+
+def test_logged_sets_are_saved(client, db, alice, slot, public_exercise):
+    workout, workout_exercise = slot
+    session_id = add_session(db, alice["id"], workout["id"])
+    add_logged_set(db, session_id, workout_exercise["id"], public_exercise["id"], set_number=1, reps=8, weight=80)
+    add_logged_set(db, session_id, workout_exercise["id"], public_exercise["id"], set_number=2, reps=10, weight=None)
+
+    rows = read_rows(db, logged_sets_table, session_id=session_id)
+    assert [(r.set_number, r.reps, r.weight, r.exercise_id) for r in rows] == [
+        (1, 8, 80, public_exercise["id"]), (2, 10, None, public_exercise["id"])]
+
+
+def test_logged_set_without_slot_is_allowed(client, db, alice, slot, public_exercise):
+    # what a logged set looks like after its exercise is removed from the workout (step 3.8)
+    session_id = add_session(db, alice["id"], slot[0]["id"])
+    add_logged_set(db, session_id, None, public_exercise["id"])
+    assert read_rows(db, logged_sets_table, session_id=session_id)[0].exercise_in_workout_id is None
+
+
+@pytest.mark.parametrize("missing", ["reps", "set_number"])
+def test_logged_set_needs_reps_and_set_number(client, db, alice, slot, public_exercise, missing):
+    workout, workout_exercise = slot
+    session_id = add_session(db, alice["id"], workout["id"])
+    with pytest.raises(IntegrityError):
+        add_logged_set(db, session_id, workout_exercise["id"], public_exercise["id"], **{missing: None})
+
+
+def test_deleting_a_session_deletes_its_logged_sets(client, db, alice, slot, public_exercise):
+    workout, workout_exercise = slot
+    session_id = add_session(db, alice["id"], workout["id"])
+    add_logged_set(db, session_id, workout_exercise["id"], public_exercise["id"])
+
+    async def delete():
+        async with db() as s:
+            await s.delete(await s.get(sessions_table, session_id))
+            await s.commit()
+    asyncio.run(delete())
+    assert read_rows(db, logged_sets_table, session_id=session_id) == []
+
+
+def test_deleting_a_user_deletes_their_sessions(client, db, alice, slot, public_exercise):
+    workout, workout_exercise = slot
+    session_id = add_session(db, alice["id"], workout["id"])
+    add_logged_set(db, session_id, workout_exercise["id"], public_exercise["id"])
+
+    assert client.delete(f"/users/{alice['id']}", headers=alice["headers"]).status_code == 204
+    assert read_rows(db, sessions_table, user_id=alice["id"]) == []
+    assert read_rows(db, logged_sets_table, session_id=session_id) == []
+
+
+@pytest.mark.parametrize("change", [{"set_number": 0}, {"reps": 0}, {"weight": -1}, {"exercise_in_workout_id": None}],
+                         ids=["set number 0", "reps 0", "negative weight", "no slot"])
+def test_logged_set_create_rejects_bad_values(change):
+    with pytest.raises(ValidationError):
+        loggedSetCreate(**{"exercise_in_workout_id": 1, "set_number": 1, "reps": 8, "weight": 80, **change})
 
 
 # ---------------------------------------------------------------- every endpoint needs a token

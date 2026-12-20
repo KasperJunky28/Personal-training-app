@@ -1,4 +1,5 @@
-from sqlalchemy import CheckConstraint, ForeignKey, Integer, String, Float, UniqueConstraint
+from datetime import datetime
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Integer, String, Float, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from database import Base
 
@@ -13,6 +14,7 @@ class Users_table(Base):
 
     workouts: Mapped[list["Workouts_table"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     exercises: Mapped[list["exercises_table"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+    sessions: Mapped[list["sessions_table"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
 class Workouts_table(Base):
     __tablename__ = "workouts"
@@ -94,3 +96,48 @@ class planned_sets_table(Base):
     resting_time: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     exercise_in_workout: Mapped["exercises_in_workout_table"] = relationship(back_populates="planned_sets")
+
+class sessions_table(Base):
+    """One time a user did a workout: Push 1, on 20 Dec, from 18:05 to 19:10."""
+    __tablename__ = "sessions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
+    # empty if the workout is deleted later; the session (history) stays
+    workout_id: Mapped[int | None] = mapped_column(ForeignKey("workouts.id"), nullable=True, index=True)
+    # a copy of the workout's title when the session started, so the history keeps a name
+    workout_title: Mapped[str] = mapped_column(String(100), nullable=False)
+    # times are saved in UTC
+    started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
+    # empty = the session is still in progress
+    finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+
+    user: Mapped["Users_table"] = relationship(back_populates="sessions")
+    workout: Mapped["Workouts_table | None"] = relationship()
+    logged_sets: Mapped[list["logged_sets_table"]] = relationship(
+        back_populates="session",
+        cascade="all, delete-orphan",
+        order_by="logged_sets_table.id",
+    )
+
+
+class logged_sets_table(Base):
+    """One set the user actually did during a session: 8 reps at 80kg."""
+    __tablename__ = "logged_sets"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    session_id: Mapped[int] = mapped_column(ForeignKey("sessions.id"), nullable=False, index=True)
+    # which exercise slot of the workout this set was for ("last time" matches on it);
+    # empty if that exercise is removed from the workout later
+    exercise_in_workout_id: Mapped[int | None] = mapped_column(
+        ForeignKey("exercises_in_workout.id"), nullable=True, index=True)
+    # the exercise itself, so the history still knows what was lifted after the slot is gone
+    exercise_id: Mapped[int] = mapped_column(ForeignKey("exercises.id"), nullable=False, index=True)
+    set_number: Mapped[int] = mapped_column(Integer, nullable=False)
+    reps: Mapped[int] = mapped_column(Integer, nullable=False)
+    # empty = bodyweight
+    weight: Mapped[float | None] = mapped_column(Float, nullable=True)
+
+    session: Mapped["sessions_table"] = relationship(back_populates="logged_sets")
+    exercise_in_workout: Mapped["exercises_in_workout_table | None"] = relationship()
+    exercise: Mapped["exercises_table"] = relationship()
