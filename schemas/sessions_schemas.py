@@ -1,6 +1,6 @@
 from datetime import UTC, datetime
 from typing import Annotated
-from pydantic import AfterValidator, BaseModel, ConfigDict
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict
 
 def mark_as_utc(value : datetime | None) -> datetime | None:
     # The database gives times back without a timezone, but they are saved in UTC.
@@ -20,3 +20,8 @@ class sessionResponse(BaseModel):
     finished_at : UtcDatetime | None = None
 
     model_config = ConfigDict(from_attributes=True)
+
+class sessionFinish(BaseModel):
+    # optional: when the session really ended (for a session you forgot to finish).
+    # Must include a timezone ("...Z" or "+02:00"). Left out = now.
+    finished_at : AwareDatetime | None = None

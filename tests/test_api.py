@@ -9,7 +9,7 @@ Most tests check that alice can use her own data and that bob is refused.
 """
 import asyncio
 import re
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta, timezone
 
 import jwt
 import pytest
@@ -785,6 +785,182 @@ def test_deleting_a_user_deletes_their_sessions(client, db, alice, slot, public_
 def test_logged_set_create_rejects_bad_values(change):
     with pytest.raises(ValidationError):
         loggedSetCreate(**{"exercise_in_workout_id": 1, "set_number": 1, "reps": 8, "weight": 80, **change})
+
+
+# ---------------------------------------------------------------- starting a session (POST /workouts/{id}/sessions)
+
+def start(client, user, workout):
+    return client.post(f"/workouts/{workout['id']}/sessions", headers=user["headers"])
+
+
+def test_start_session(client, alice):
+    workout = make_workout(client, alice, "Push 1")
+    response = start(client, alice, workout)
+    assert response.status_code == 201
+    body = response.json()
+    assert (body["user_id"], body["workout_id"], body["workout_title"], body["finished_at"]) == (alice["id"], workout["id"], "Push 1", None)
+
+    started_at = datetime.fromisoformat(body["started_at"].replace("Z", "+00:00"))
+    assert started_at.tzinfo is not None                                   # sent as UTC
+    assert abs(datetime.now(UTC) - started_at) < timedelta(minutes=1)      # set by the server, now
+
+
+def test_start_same_workout_again_resumes_it(client, alice):
+    workout = make_workout(client, alice)
+    first = start(client, alice, workout).json()
+    response = start(client, alice, workout)
+    assert response.status_code == 200
+    assert response.json() == first
+
+
+def test_start_other_workout_while_one_is_open_is_refused(client, db, alice):
+    push, pull = make_workout(client, alice, "Push 1"), make_workout(client, alice, "Pull 2")
+    open_session = start(client, alice, push).json()
+
+    response = start(client, alice, pull)
+    assert response.status_code == 409
+    assert response.json()["detail"]["session"] == open_session    # says which session is open
+    assert len(read_rows(db, sessions_table, user_id=alice["id"])) == 1
+
+
+def test_open_session_of_another_user_does_not_block(client, alice, bob):
+    start(client, bob, make_workout(client, bob))
+    assert start(client, alice, make_workout(client, alice)).status_code == 201
+
+
+def test_start_session_of_another_users_workout_or_missing_is_404(client, alice, bob):
+    workout = make_workout(client, alice)
+    assert start(client, bob, workout).status_code == 404
+    assert start(client, alice, {"id": 999}).status_code == 404
+
+
+def test_session_keeps_title_when_workout_is_renamed(client, db, alice):
+    workout = make_workout(client, alice, "Push 1")
+    session_id = start(client, alice, workout).json()["id"]
+    client.patch(f"/workouts/{workout['id']}", json={"title": "Push A"}, headers=alice["headers"])
+    assert read_rows(db, sessions_table, id=session_id)[0].workout_title == "Push 1"
+
+
+# ---------------------------------------------------------------- a session by id: get, finish, delete
+
+def utc(text):
+    """Read a time the API sent ("...Z") as a datetime."""
+    return datetime.fromisoformat(text.replace("Z", "+00:00"))
+
+
+def iso(dt):
+    """A UTC time as the browser would send it."""
+    return dt.isoformat().replace("+00:00", "Z")
+
+
+@pytest.fixture
+def three_hours_ago(client, db, alice):
+    """A session for alice that started 3 hours ago and is still open; returns (session id, start time)."""
+    started = datetime.now(UTC) - timedelta(hours=3)
+    session_id = add_session(db, alice["id"], make_workout(client, alice)["id"], started_at=started.replace(tzinfo=None))
+    return session_id, started
+
+
+def test_get_own_session(client, alice):
+    session = start(client, alice, make_workout(client, alice)).json()
+    response = client.get(f"/sessions/{session['id']}", headers=alice["headers"])
+    assert response.status_code == 200
+    assert response.json() == session
+
+
+def test_get_session_of_another_user_or_missing_is_404(client, alice, bob):
+    session = start(client, alice, make_workout(client, alice)).json()
+    assert client.get(f"/sessions/{session['id']}", headers=bob["headers"]).status_code == 404
+    assert client.get("/sessions/999", headers=alice["headers"]).status_code == 404
+
+
+def test_finish_session_now(client, alice):
+    session = start(client, alice, make_workout(client, alice)).json()
+    response = client.patch(f"/sessions/{session['id']}", headers=alice["headers"])    # no body at all
+    assert response.status_code == 200
+    finished_at = utc(response.json()["finished_at"])
+    assert utc(session["started_at"]) <= finished_at
+    assert abs(datetime.now(UTC) - finished_at) < timedelta(minutes=1)
+
+
+def test_finish_session_with_empty_body_means_now(client, alice):
+    session = start(client, alice, make_workout(client, alice)).json()
+    response = client.patch(f"/sessions/{session['id']}", json={}, headers=alice["headers"])
+    assert abs(datetime.now(UTC) - utc(response.json()["finished_at"])) < timedelta(minutes=1)
+
+
+def test_finish_session_at_a_given_time(client, alice, three_hours_ago):
+    session_id, started = three_hours_ago
+    ended = started + timedelta(minutes=65)
+    response = client.patch(f"/sessions/{session_id}", json={"finished_at": iso(ended)}, headers=alice["headers"])
+    assert response.status_code == 200
+    assert utc(response.json()["finished_at"]) == ended
+
+
+def test_finish_time_in_another_timezone_is_saved_as_utc(client, alice, three_hours_ago):
+    session_id, started = three_hours_ago
+    ended = started + timedelta(hours=1)
+    israel_time = ended.astimezone(timezone(timedelta(hours=2))).isoformat()   # "...+02:00"
+    response = client.patch(f"/sessions/{session_id}", json={"finished_at": israel_time}, headers=alice["headers"])
+    assert utc(response.json()["finished_at"]) == ended
+
+
+@pytest.mark.parametrize("when, status_code", [
+    (lambda started: started - timedelta(minutes=1), 400),                     # before the start
+    (lambda started: datetime.now(UTC) + timedelta(minutes=10), 400),          # in the future
+    (lambda started: (started + timedelta(hours=1)).replace(tzinfo=None), 422),  # no timezone
+], ids=["before start", "in the future", "no timezone"])
+def test_finish_session_with_bad_time_is_rejected(client, db, alice, three_hours_ago, when, status_code):
+    session_id, started = three_hours_ago
+    response = client.patch(f"/sessions/{session_id}", json={"finished_at": when(started).isoformat()}, headers=alice["headers"])
+    assert response.status_code == status_code
+    assert read_rows(db, sessions_table, id=session_id)[0].finished_at is None    # still open
+
+
+def test_finish_session_twice_is_refused(client, alice):
+    session = start(client, alice, make_workout(client, alice)).json()
+    first = client.patch(f"/sessions/{session['id']}", headers=alice["headers"]).json()
+    response = client.patch(f"/sessions/{session['id']}", headers=alice["headers"])
+    assert response.status_code == 400
+    assert client.get(f"/sessions/{session['id']}", headers=alice["headers"]).json()["finished_at"] == first["finished_at"]
+
+
+def test_finish_session_of_another_user_is_404(client, alice, bob):
+    session = start(client, alice, make_workout(client, alice)).json()
+    assert client.patch(f"/sessions/{session['id']}", headers=bob["headers"]).status_code == 404
+
+
+def test_after_finishing_start_creates_a_new_session(client, alice):
+    workout = make_workout(client, alice)
+    first = start(client, alice, workout).json()
+    client.patch(f"/sessions/{first['id']}", headers=alice["headers"])
+    response = start(client, alice, workout)
+    assert response.status_code == 201
+    assert response.json()["id"] != first["id"]
+
+
+def test_delete_session_deletes_its_logged_sets(client, db, alice, slot, public_exercise):
+    workout, workout_exercise = slot
+    session = start(client, alice, workout).json()
+    add_logged_set(db, session["id"], workout_exercise["id"], public_exercise["id"])
+
+    assert client.delete(f"/sessions/{session['id']}", headers=alice["headers"]).status_code == 204
+    assert client.get(f"/sessions/{session['id']}", headers=alice["headers"]).status_code == 404
+    assert read_rows(db, logged_sets_table, session_id=session["id"]) == []
+
+
+def test_discarding_the_open_session_lets_you_start_another_workout(client, alice):
+    push, pull = make_workout(client, alice, "Push 1"), make_workout(client, alice, "Pull 2")
+    open_session = start(client, alice, push).json()
+    assert start(client, alice, pull).status_code == 409
+    client.delete(f"/sessions/{open_session['id']}", headers=alice["headers"])
+    assert start(client, alice, pull).status_code == 201
+
+
+def test_delete_session_of_another_user_is_404(client, alice, bob):
+    session = start(client, alice, make_workout(client, alice)).json()
+    assert client.delete(f"/sessions/{session['id']}", headers=bob["headers"]).status_code == 404
+    assert client.get(f"/sessions/{session['id']}", headers=alice["headers"]).status_code == 200
 
 
 # ---------------------------------------------------------------- every endpoint needs a token
