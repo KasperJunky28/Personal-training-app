@@ -1,4 +1,4 @@
-from sqlalchemy import ForeignKey, Integer, String, Float, UniqueConstraint
+from sqlalchemy import CheckConstraint, ForeignKey, Integer, String, Float, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from database import Base
 
@@ -22,11 +22,31 @@ class Workouts_table(Base):
     title: Mapped[str] = mapped_column(String(100), nullable=False)
 
     user: Mapped["Users_table"] = relationship(back_populates="workouts")
+    # The days of the week this workout is assigned to (can be empty)
+    days: Mapped[list["workout_days_table"]] = relationship(
+        back_populates="workout",
+        cascade="all, delete-orphan",
+        order_by="workout_days_table.weekday",
+    )
     exercises_in_workout: Mapped[list["exercises_in_workout_table"]] = relationship(
         back_populates="workout",
         cascade="all, delete-orphan",
         order_by="exercises_in_workout_table.placement_in_workout",
     )
+
+class workout_days_table(Base):
+    """One row per day a workout is assigned to: Push 1 on Sunday and Thursday = two rows."""
+    __tablename__ = "workout_days"
+    __table_args__ = (
+        # 0 = Sunday ... 6 = Saturday (the same numbers as JavaScript's Date.getDay())
+        CheckConstraint("weekday BETWEEN 0 AND 6", name="weekday_0_to_6"),
+    )
+
+    # Both columns together are the primary key, so the same day can't be added twice to one workout
+    workout_id: Mapped[int] = mapped_column(ForeignKey("workouts.id"), primary_key=True)
+    weekday: Mapped[int] = mapped_column(Integer, primary_key=True)
+
+    workout: Mapped["Workouts_table"] = relationship(back_populates="days")
 
 class exercises_table(Base):
     __tablename__ = "exercises"

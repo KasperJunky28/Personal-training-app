@@ -7,15 +7,19 @@ Run from the project folder:
 alice and bob are two signed-up, logged-in users (see conftest.py).
 Most tests check that alice can use her own data and that bob is refused.
 """
+import asyncio
 import re
 from datetime import timedelta
 
 import jwt
 import pytest
+from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 
 from auth import create_access_token
 from config import settings
 from main import app
+from models import workout_days_table
 
 
 # ---------------------------------------------------------------- helpers
@@ -361,6 +365,66 @@ def test_delete_workout_that_has_exercises_and_sets(client, alice, public_exerci
     make_set(client, alice, add_to_workout(client, alice, workout, public_exercise))
 
     assert client.delete(f"/workouts/{workout['id']}", headers=alice["headers"]).status_code == 204
+
+
+
+# ---------------------------------------------------------------- workout days (database rules)
+# The API for days comes in step 1.3, so these tests write to the database directly.
+
+def add_days(db, workout_id, *weekdays):
+    async def add():
+        async with db() as session:
+            session.add_all(workout_days_table(workout_id=workout_id, weekday=day) for day in weekdays)
+            await session.commit()
+    asyncio.run(add())
+
+
+def read_days(db, workout_id):
+    async def query():
+        async with db() as session:
+            result = await session.execute(
+                select(workout_days_table.weekday).where(workout_days_table.workout_id == workout_id))
+            return sorted(result.scalars().all())
+    return asyncio.run(query())
+
+
+def test_workout_can_have_several_days(client, db, alice):
+    workout = make_workout(client, alice)
+    add_days(db, workout["id"], 4, 0)
+    assert read_days(db, workout["id"]) == [0, 4]
+
+
+def test_workout_can_have_no_days(client, db, alice):
+    workout = make_workout(client, alice)
+    assert read_days(db, workout["id"]) == []
+
+
+def test_same_day_twice_is_rejected(client, db, alice):
+    workout = make_workout(client, alice)
+    add_days(db, workout["id"], 0)
+    with pytest.raises(IntegrityError):
+        add_days(db, workout["id"], 0)
+
+
+def test_same_day_on_two_workouts_is_allowed(client, db, alice):
+    push, pull = make_workout(client, alice, "Push"), make_workout(client, alice, "Pull")
+    add_days(db, push["id"], 0)
+    add_days(db, pull["id"], 0)
+    assert read_days(db, pull["id"]) == [0]
+
+
+@pytest.mark.parametrize("weekday", [-1, 7])
+def test_weekday_outside_0_to_6_is_rejected(client, db, alice, weekday):
+    workout = make_workout(client, alice)
+    with pytest.raises(IntegrityError):
+        add_days(db, workout["id"], weekday)
+
+
+def test_deleting_a_workout_deletes_its_days(client, db, alice):
+    workout = make_workout(client, alice)
+    add_days(db, workout["id"], 0, 4)
+    assert client.delete(f"/workouts/{workout['id']}", headers=alice["headers"]).status_code == 204
+    assert read_days(db, workout["id"]) == []
 
 
 # ---------------------------------------------------------------- exercises in a workout
