@@ -1,19 +1,41 @@
-from fastapi import FastAPI, HTTPException, Request, status, Depends
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
-from starlette.exceptions import HTTPException as starletteHTTPException
+from contextlib import asynccontextmanager
+from fastapi import FastAPI
+from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from typing import Annotated
-from sqlalchemy import select
-from sqlalchemy.orm import Session
-from database import Base, engine, get_db
-from models import Users_table, Workouts_table, sets_table, exercises_table, exercises_in_workout_table
+from database import Base, engine
 from routers import users, workouts, sets, exercises, exercises_in_workout
 
-Base.metadata.create_all(bind=engine)
-app = FastAPI()
+@asynccontextmanager
+async def lifespan(_app:FastAPI):
+    #startapp
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    yield
+    #shutdown
+    await engine.dispose()
 
-app.mount("/frontend", StaticFiles(directory="frontend"), name="frontend")
+app = FastAPI(lifespan=lifespan)
+
+# "no-cache" makes the browser ask the server before reusing a saved copy of a page,
+# so changes to the frontend files show up on a normal reload
+NO_CACHE = {"Cache-Control": "no-cache"}
+
+class NoCacheStaticFiles(StaticFiles):
+    def file_response(self, *args, **kwargs):
+        response = super().file_response(*args, **kwargs)
+        response.headers.update(NO_CACHE)
+        return response
+
+app.mount("/frontend", NoCacheStaticFiles(directory="frontend"), name="frontend")
+
+@app.get("/login", include_in_schema=False)
+async def login_page():
+    return FileResponse("frontend/login.html", headers=NO_CACHE)
+
+@app.get("/signup", include_in_schema=False)
+async def signup_page():
+    return FileResponse("frontend/signup.html", headers=NO_CACHE)
 
 app.include_router(users.router, prefix="/users", tags=["users"])
 app.include_router(exercises.router, prefix="/exercises", tags=["exercises"])

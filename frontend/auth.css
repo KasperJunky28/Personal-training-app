@@ -1,0 +1,401 @@
+/* Shared by the login and sign-up pages */
+
+:root {
+  --blue: #1d2bd8;
+  --blue-dark: #1620ac;
+  --blue-light: #7d87ee;
+  --ink: #14141a;
+  --muted: #5b5e6b;
+  --border: #8a8d99;
+  --error: #b3261e;
+  --radius: 4px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+/* Keeps "hidden" working on elements that set their own display */
+[hidden] {
+  display: none !important;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  display: flex;
+  flex-wrap: wrap; /* on narrow screens the art moves below the form */
+  background: #fff;
+  color: var(--ink);
+  font-family: "IBM Plex Sans", Arial, sans-serif;
+  font-size: 16px;
+}
+
+button,
+input {
+  font-family: inherit;
+}
+
+button {
+  border: 0;
+  cursor: pointer;
+}
+
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid var(--blue-light);
+  outline-offset: 2px;
+}
+
+.icon {
+  width: 22px;
+  height: 22px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+/* ---------- Form side ---------- */
+
+.panel {
+  flex: 1 1 520px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 40px clamp(20px, 4.5vw, 64px);
+}
+
+.brand,
+.content {
+  width: 100%;
+  max-width: 392px;
+}
+
+.brand {
+  margin: 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font-size: 18px;
+  font-weight: 700;
+}
+
+.brand-mark {
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: var(--radius);
+  background: var(--blue);
+  color: #fff;
+}
+
+.brand-mark .icon {
+  stroke-width: 2.4;
+}
+
+.content {
+  margin: auto;
+  padding: 48px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 32px;
+}
+
+h1 {
+  margin: 0;
+  font-size: 48px;
+  font-weight: 700;
+  line-height: 1.05;
+  letter-spacing: -0.01em;
+}
+
+.alert {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: var(--radius);
+  background: #fbe9e7;
+  color: #8c1d16;
+  line-height: 1.4;
+}
+
+.form {
+  display: flex;
+  flex-direction: column;
+  gap: 22px;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field label {
+  font-size: 15px;
+  font-weight: 500;
+}
+
+.control {
+  display: flex;
+  align-items: center;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: #fff;
+}
+
+.control:focus-within {
+  box-shadow: 0 0 0 2px var(--blue);
+}
+
+.control:has(input[aria-invalid="true"]) {
+  border-color: var(--error);
+}
+
+.control input {
+  flex: 1;
+  min-width: 0;
+  height: 52px;
+  padding: 0 16px;
+  border: 0;
+  outline: none; /* the focus ring is drawn on .control */
+  background: transparent;
+  color: var(--ink);
+  font-size: 17px;
+}
+
+/* First and last name side by side */
+.field-row {
+  display: grid;
+  /* minmax(0, ...) lets the columns shrink below the inputs' default width */
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 22px 16px; /* rows like the rest of the form, a smaller gap between columns */
+}
+
+/* On very narrow screens the names stack */
+@media (max-width: 380px) {
+  .field-row {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.field-hint {
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.field-error {
+  color: var(--error);
+  font-size: 15px;
+}
+
+.toggle-password {
+  flex: none;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: transparent;
+  color: var(--muted);
+}
+
+.toggle-password:hover {
+  color: var(--ink);
+}
+
+.toggle-password[aria-pressed="false"] .slash {
+  display: none;
+}
+
+.submit {
+  height: 54px;
+  margin-top: 4px;
+  border-radius: var(--radius);
+  background: var(--blue);
+  color: #fff;
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.submit:hover {
+  background: var(--blue-dark);
+}
+
+/* While the form is being sent */
+.submit:disabled {
+  background: var(--blue-light);
+  cursor: progress;
+}
+
+.switch-page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding-top: 24px;
+  border-top: 1px solid #d9dbe3;
+}
+
+.switch-page p {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* A link that looks like a button */
+.button-outline {
+  height: 54px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-decoration: none;
+  border: 1px solid var(--blue);
+  border-radius: var(--radius);
+  background: #fff;
+  color: var(--blue);
+  font-size: 17px;
+  font-weight: 700;
+}
+
+.button-outline:hover {
+  background: #eceeff;
+}
+
+/* Side by side (the form and the art fit next to each other: 520px + 560px).
+   The page is exactly the window's height and only the form side scrolls,
+   so the art, and the plate in it, stay the same size and place on every page,
+   however long the form is. */
+@media (min-width: 1080px) {
+  body {
+    height: 100vh;
+    overflow: hidden;
+    /* one row, so both sides get the window's height instead of the taller side's height */
+    flex-wrap: nowrap;
+  }
+
+  .panel {
+    overflow-y: auto;
+    /* keep room for the scrollbar even when there isn't one,
+       so the form sits in the same place on short and long pages */
+    scrollbar-gutter: stable;
+  }
+}
+
+/* ---------- Weight plate ---------- */
+
+.art {
+  position: relative;
+  flex: 2 1 560px;
+  min-width: 0;
+  min-height: 340px;
+  overflow: hidden;
+  background: var(--blue);
+}
+
+.plate {
+  position: absolute;
+  top: 50%;
+  right: -40%;
+  width: 128%;
+  aspect-ratio: 1;
+  transform: translateY(-41%);
+}
+
+.plate svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
+.sheen,
+.steel,
+.steel-gap,
+.steel-center {
+  position: absolute;
+  border-radius: 50%;
+}
+
+.sheen {
+  inset: 2.4%;
+  background: conic-gradient(
+    from 300deg,
+    rgb(255 255 255 / 0) 0deg,
+    rgb(255 255 255 / 0.2) 22deg,
+    rgb(255 255 255 / 0) 52deg,
+    rgb(10 16 90 / 0.16) 110deg,
+    rgb(255 255 255 / 0) 160deg,
+    rgb(255 255 255 / 0.13) 202deg,
+    rgb(255 255 255 / 0) 236deg,
+    rgb(10 16 90 / 0.16) 300deg,
+    rgb(255 255 255 / 0) 360deg
+  );
+}
+
+.grip path {
+  fill: none;
+  stroke-linecap: round;
+}
+
+.grip .grip-edge {
+  stroke: #5a67f7;
+  stroke-width: 112;
+  transform: translate(3px, 3px);
+}
+
+.grip .grip-wall {
+  stroke: #1722b0;
+  stroke-width: 110;
+}
+
+.grip .grip-hole {
+  stroke: #0e1678;
+  stroke-width: 96;
+  transform: translate(4px, 4px);
+}
+
+.steel {
+  background: conic-gradient(
+    from var(--turn),
+    #fff 0deg,
+    #aeb4c8 38deg,
+    #e9ebf3 74deg,
+    #878ea6 122deg,
+    #d5d8e4 160deg,
+    #f7f8fc 190deg,
+    #a3a9bf 228deg,
+    #e1e4ee 262deg,
+    #8f96ad 312deg,
+    #fff 360deg
+  );
+}
+
+.steel-outer {
+  --turn: 310deg;
+  inset: 38.8%;
+}
+
+.steel-gap {
+  inset: 41.2%;
+  background: var(--ink);
+}
+
+.steel-bar {
+  --turn: 340deg;
+  inset: 42%;
+}
+
+.steel-inner {
+  --turn: 320deg;
+  inset: 44.2%;
+  box-shadow: inset 0 0 0 2px #8a90a6;
+}
+
+.steel-center {
+  inset: 48.4%;
+  background: #3f455a;
+}
