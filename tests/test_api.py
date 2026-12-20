@@ -51,8 +51,8 @@ def add_to_workout(client, user, workout, exercise, placement=1):
 SET_BODY = {"set_number": 1, "weight": 80, "reps": 8, "rep_goal": 8, "resting_time": 90}
 
 
-def make_set(client, user, workout_exercise):
-    response = client.post(f"/workout-exercises/{workout_exercise['id']}/sets", json=SET_BODY, headers=user["headers"])
+def make_set(client, user, workout_exercise, **change):
+    response = client.post(f"/workout-exercises/{workout_exercise['id']}/sets", json={**SET_BODY, **change}, headers=user["headers"])
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -478,6 +478,44 @@ def test_deleting_a_workout_deletes_its_days(client, db, alice):
     add_days(db, workout["id"], 0, 4)
     assert client.delete(f"/workouts/{workout['id']}", headers=alice["headers"]).status_code == 204
     assert read_days(db, workout["id"]) == []
+
+
+
+# ---------------------------------------------------------------- the whole workout (GET /workouts/{id})
+
+def test_get_whole_workout(client, alice, public_exercise):
+    workout = make_workout(client, alice, "Push 1", days=[4, 0])
+    bench = make_exercise(client, alice, "Bench press", "chest")
+    # added out of order on purpose: the response must follow placement and set number
+    second = add_to_workout(client, alice, workout, public_exercise, placement=2)
+    first = add_to_workout(client, alice, workout, bench, placement=1)
+    make_set(client, alice, first, set_number=2, reps=6)
+    make_set(client, alice, first, set_number=1, reps=8)
+
+    response = client.get(f"/workouts/{workout['id']}", headers=alice["headers"])
+    assert response.status_code == 200
+    body = response.json()
+    assert (body["id"], body["title"], body["days"]) == (workout["id"], "Push 1", [0, 4])
+
+    exercises = body["exercises"]
+    assert [e["id"] for e in exercises] == [first["id"], second["id"]]
+    assert [e["placement_in_workout"] for e in exercises] == [1, 2]
+    assert exercises[0]["exercise"] == {"id": bench["id"], "title": "Bench press", "body_part": "chest", "user_id": alice["id"]}
+    assert exercises[1]["exercise"]["title"] == "Squat"
+    assert [(s["set_number"], s["reps"]) for s in exercises[0]["sets"]] == [(1, 8), (2, 6)]
+    assert exercises[1]["sets"] == []
+
+
+def test_get_empty_workout(client, alice):
+    workout = make_workout(client, alice)
+    body = client.get(f"/workouts/{workout['id']}", headers=alice["headers"]).json()
+    assert (body["days"], body["exercises"]) == ([], [])
+
+
+def test_get_workout_of_another_user_or_missing_is_404(client, alice, bob):
+    workout = make_workout(client, alice)
+    assert client.get(f"/workouts/{workout['id']}", headers=bob["headers"]).status_code == 404
+    assert client.get("/workouts/999", headers=alice["headers"]).status_code == 404
 
 
 # ---------------------------------------------------------------- exercises in a workout
