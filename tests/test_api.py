@@ -52,7 +52,7 @@ SET_BODY = {"set_number": 1, "rep_goal": 8, "weight": 80, "resting_time": 90}
 
 
 def make_set(client, user, workout_exercise, **change):
-    response = client.post(f"/workout-exercises/{workout_exercise['id']}/sets", json={**SET_BODY, **change}, headers=user["headers"])
+    response = client.post(f"/workout-exercises/{workout_exercise['id']}/planned-sets", json={**SET_BODY, **change}, headers=user["headers"])
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -595,7 +595,7 @@ def test_planned_set_has_no_reps(client, alice, workout_exercise):
 
 
 def test_planned_set_needs_only_number_and_rep_goal(client, alice, workout_exercise):
-    response = client.post(f"/workout-exercises/{workout_exercise['id']}/sets",
+    response = client.post(f"/workout-exercises/{workout_exercise['id']}/planned-sets",
                            json={"set_number": 1, "rep_goal": 12}, headers=alice["headers"])
     assert response.status_code == 201
     assert (response.json()["weight"], response.json()["resting_time"]) == (None, None)
@@ -603,7 +603,7 @@ def test_planned_set_needs_only_number_and_rep_goal(client, alice, workout_exerc
 
 def test_add_and_list_sets(client, alice, workout_exercise):
     new_set = make_set(client, alice, workout_exercise)
-    response = client.get(f"/workout-exercises/{workout_exercise['id']}/sets", headers=alice["headers"])
+    response = client.get(f"/workout-exercises/{workout_exercise['id']}/planned-sets", headers=alice["headers"])
     assert response.status_code == 200
     assert [s["id"] for s in response.json()] == [new_set["id"]]
 
@@ -611,19 +611,19 @@ def test_add_and_list_sets(client, alice, workout_exercise):
 @pytest.mark.parametrize("change", [{"rep_goal": 0}, {"set_number": 0}, {"weight": -5}, {"resting_time": -1}],
                          ids=["rep goal 0", "set number 0", "negative weight", "negative rest"])
 def test_add_set_with_bad_values_is_rejected(client, alice, workout_exercise, change):
-    response = client.post(f"/workout-exercises/{workout_exercise['id']}/sets", json={**SET_BODY, **change}, headers=alice["headers"])
+    response = client.post(f"/workout-exercises/{workout_exercise['id']}/planned-sets", json={**SET_BODY, **change}, headers=alice["headers"])
     assert response.status_code == 422
 
 
 def test_another_users_sets_are_hidden(client, alice, bob, workout_exercise):
     make_set(client, alice, workout_exercise)
-    url = f"/workout-exercises/{workout_exercise['id']}/sets"
+    url = f"/workout-exercises/{workout_exercise['id']}/planned-sets"
     assert client.get(url, headers=bob["headers"]).status_code == 404
     assert client.post(url, json=SET_BODY, headers=bob["headers"]).status_code == 404
 
 
 def test_patch_set(client, alice, bob, workout_exercise):
-    url = f"/sets/{make_set(client, alice, workout_exercise)['id']}"
+    url = f"/planned-sets/{make_set(client, alice, workout_exercise)['id']}"
 
     response = client.patch(url, json={"weight": 82.5}, headers=alice["headers"])
     assert response.status_code == 200
@@ -642,8 +642,14 @@ def test_patch_set(client, alice, bob, workout_exercise):
     assert client.patch(url, json={"weight": 1}, headers=bob["headers"]).status_code == 404
 
 
+@pytest.mark.parametrize("method, url", [("GET", "/workout-exercises/1/sets"), ("POST", "/workout-exercises/1/sets"),
+                                         ("PATCH", "/sets/1"), ("DELETE", "/sets/1")])
+def test_old_set_urls_are_gone(client, alice, method, url):
+    assert client.request(method, url, headers=alice["headers"]).status_code == 404
+
+
 def test_delete_set(client, alice, bob, workout_exercise):
-    url = f"/sets/{make_set(client, alice, workout_exercise)['id']}"
+    url = f"/planned-sets/{make_set(client, alice, workout_exercise)['id']}"
 
     assert client.delete(url, headers=bob["headers"]).status_code == 404
     assert client.delete(url, headers=alice["headers"]).status_code == 204

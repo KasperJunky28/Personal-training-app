@@ -10,8 +10,8 @@ from auth import current_user
 router = APIRouter()
 
 #gets:
-@router.get("/workout-exercises/{workout_exercise_id}/sets", response_model=list[plannedSetResponse])
-async def get_sets_in_exercise(workout_exercise_id : int, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
+@router.get("/workout-exercises/{workout_exercise_id}/planned-sets", response_model=list[plannedSetResponse])
+async def get_planned_sets(workout_exercise_id : int, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
     # the join reaches the workout, to check who owns it
     result = await db.execute(select(exercises_in_workout_table).join(exercises_in_workout_table.workout).where(exercises_in_workout_table.id == workout_exercise_id, Workouts_table.user_id == current_user.id))
@@ -24,8 +24,8 @@ async def get_sets_in_exercise(workout_exercise_id : int, current_user : current
         return result.scalars().all()
 
 #posts:
-@router.post("/workout-exercises/{workout_exercise_id}/sets", response_model=plannedSetResponse, status_code=status.HTTP_201_CREATED)
-async def create_set_in_exercise(workout_exercise_id : int, set : plannedSetCreate, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
+@router.post("/workout-exercises/{workout_exercise_id}/planned-sets", response_model=plannedSetResponse, status_code=status.HTTP_201_CREATED)
+async def create_planned_set(workout_exercise_id : int, set : plannedSetCreate, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
     result = await db.execute(select(exercises_in_workout_table).join(exercises_in_workout_table.workout).where(exercises_in_workout_table.id == workout_exercise_id, Workouts_table.user_id == current_user.id))
     exercise = result.scalars().first()
@@ -49,14 +49,14 @@ async def create_set_in_exercise(workout_exercise_id : int, set : plannedSetCrea
 
 
 #patch
-@router.patch("/sets/{set_id}", response_model=plannedSetResponse)
-async def update_set_in_exercise_partial(set_id : int, new_data : plannedSetUpdate, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
+@router.patch("/planned-sets/{set_id}", response_model=plannedSetResponse)
+async def update_planned_set_partial(set_id : int, new_data : plannedSetUpdate, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
     # set -> exercise in workout -> workout, to check who owns it
     result = await db.execute(select(planned_sets_table).join(planned_sets_table.exercise_in_workout).join(exercises_in_workout_table.workout).where(planned_sets_table.id == set_id, Workouts_table.user_id == current_user.id))
     set = result.scalars().first()
     if not set:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="set not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="planned set not found")
 
     REQUIRED_FIELDS = {"set_number", "rep_goal"}
     new_data = new_data.model_dump(exclude_unset=True)
@@ -72,13 +72,13 @@ async def update_set_in_exercise_partial(set_id : int, new_data : plannedSetUpda
 
 
 #delete
-@router.delete("/sets/{set_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def delete_set_in_exercise(set_id : int, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
+@router.delete("/planned-sets/{set_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_planned_set(set_id : int, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
     result = await db.execute(select(planned_sets_table).join(planned_sets_table.exercise_in_workout).join(exercises_in_workout_table.workout).where(planned_sets_table.id == set_id, Workouts_table.user_id == current_user.id))
     set = result.scalars().first()
     if not set:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="set not found")
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="planned set not found")
 
     await db.delete(set)
     await db.commit()
