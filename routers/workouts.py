@@ -30,8 +30,7 @@ async def create_workout(user_id : int, workout : workoutCreate, current_user : 
 
     new_workout = Workouts_table(
         user_id = user_id,
-        title = workout.title,
-        date = workout.date
+        title = workout.title
     )
 
     db.add(new_workout)

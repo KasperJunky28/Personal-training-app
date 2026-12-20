@@ -31,7 +31,7 @@ def make_exercise(client, user, title="Curl", body_part="biceps"):
 
 
 def make_workout(client, user, title="Legs"):
-    response = client.post(f"/users/{user['id']}/workouts", json={"title": title, "date": "2026-12-15T18:00:00"}, headers=user["headers"])
+    response = client.post(f"/users/{user['id']}/workouts", json={"title": title}, headers=user["headers"])
     assert response.status_code == 201, response.text
     return response.json()
 
@@ -321,12 +321,18 @@ def test_create_and_list_own_workouts(client, alice):
 def test_workouts_of_another_user_are_forbidden(client, alice, bob):
     make_workout(client, alice)
     assert client.get(f"/users/{alice['id']}/workouts", headers=bob["headers"]).status_code == 403
-    response = client.post(f"/users/{alice['id']}/workouts", json={"title": "X", "date": "2026-12-15T18:00:00"}, headers=bob["headers"])
+    response = client.post(f"/users/{alice['id']}/workouts", json={"title": "X"}, headers=bob["headers"])
     assert response.status_code == 403
 
 
-def test_create_workout_needs_a_date(client, alice):
-    response = client.post(f"/users/{alice['id']}/workouts", json={"title": "Legs"}, headers=alice["headers"])
+def test_workout_has_no_date(client, alice):
+    workout = make_workout(client, alice)
+    assert set(workout) == {"id", "user_id", "title"}
+
+
+@pytest.mark.parametrize("body", [{}, {"title": ""}])
+def test_create_workout_needs_a_title(client, alice, body):
+    response = client.post(f"/users/{alice['id']}/workouts", json=body, headers=alice["headers"])
     assert response.status_code == 422
 
 

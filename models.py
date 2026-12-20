@@ -1,5 +1,4 @@
-from datetime import datetime
-from sqlalchemy import DateTime, ForeignKey, Integer, String, Float, UniqueConstraint
+from sqlalchemy import ForeignKey, Integer, String, Float, UniqueConstraint
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 from database import Base
 
@@ -21,7 +20,6 @@ class Workouts_table(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(100), nullable=False)
-    date: Mapped[datetime] = mapped_column(DateTime, nullable=False)
 
     user: Mapped["Users_table"] = relationship(back_populates="workouts")
     exercises_in_workout: Mapped[list["exercises_in_workout_table"]] = relationship(
