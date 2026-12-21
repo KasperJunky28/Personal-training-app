@@ -4,7 +4,7 @@ from fastapi.exception_handlers import http_exception_handler, request_validatio
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from database import Base, engine
-from routers import users, workouts, planned_sets, exercises, exercises_in_workout, sessions
+from routers import users, workouts, planned_sets, exercises, exercises_in_workout, sessions, logged_sets
 
 @asynccontextmanager
 async def lifespan(_app:FastAPI):
@@ -43,3 +43,4 @@ app.include_router(workouts.router, tags=["workouts"])
 app.include_router(exercises_in_workout.router, tags=["exercises in workout"])
 app.include_router(planned_sets.router, tags=["planned sets"])
 app.include_router(sessions.router, tags=["sessions"])
+app.include_router(logged_sets.router, tags=["logged sets"])

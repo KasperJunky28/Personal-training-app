@@ -1196,6 +1196,172 @@ def test_single_slot_patch_still_works(client, alice, three_slots):
     assert (response.status_code, response.json()["placement_in_workout"]) == (200, 4)
 
 
+# ---------------------------------------------------------------- logged sets (step 3.5)
+
+def tick(client, user, session_id, workout_exercise, set_number=1, reps=8, **weight):
+    """Log a set through the API. Pass weight=... for a weighted set; leave it out for bodyweight."""
+    body = {"exercise_in_workout_id": workout_exercise["id"], "set_number": set_number, "reps": reps, **weight}
+    return client.post(f"/sessions/{session_id}/sets", json=body, headers=user["headers"])
+
+
+def finish(client, user, session_id):
+    assert client.patch(f"/sessions/{session_id}", headers=user["headers"]).status_code == 200
+
+
+@pytest.fixture
+def open_session(client, alice, bench):
+    """An open session of Push 1; returns (session id, bench slot)."""
+    workout, bp = bench
+    return start(client, alice, workout).json()["id"], bp
+
+
+def test_tick_a_set(client, alice, open_session):
+    session_id, bp = open_session
+    response = tick(client, alice, session_id, bp, set_number=1, reps=8, weight=60)
+    assert response.status_code == 201
+    logged = response.json()
+    assert {k: v for k, v in logged.items() if k != "id"} == {
+        "session_id": session_id, "exercise_in_workout_id": bp["id"], "exercise_id": bp["exercise_id"],
+        "set_number": 1, "reps": 8, "weight": 60,
+    }
+    # it shows up under its slot when the session is reloaded
+    body = client.get(f"/sessions/{session_id}", headers=alice["headers"]).json()
+    assert slot_in(body, bp)["logged_sets"] == [logged]
+
+
+def test_tick_a_bodyweight_set(client, alice, open_session):
+    session_id, bp = open_session
+    response = tick(client, alice, session_id, bp, reps=12)
+    assert (response.status_code, response.json()["weight"]) == (201, None)
+
+
+def test_tick_an_extra_set_beyond_the_plan(client, alice, open_session):
+    session_id, bp = open_session      # 2 sets planned
+    assert tick(client, alice, session_id, bp, set_number=3, reps=6, weight=60).status_code == 201
+
+
+def test_ticking_the_same_set_again_replaces_it(client, db, alice, open_session):
+    session_id, bp = open_session
+    first = tick(client, alice, session_id, bp, set_number=1, reps=8, weight=60).json()
+    again = tick(client, alice, session_id, bp, set_number=1, reps=7, weight=62.5)
+    assert again.status_code == 200                                      # 200 = it was already there
+    assert again.json() == {**first, "reps": 7, "weight": 62.5}          # same id, new numbers
+    assert len(read_rows(db, logged_sets_table, session_id=session_id)) == 1
+
+
+def test_ticking_again_without_weight_makes_it_bodyweight(client, alice, open_session):
+    session_id, bp = open_session
+    tick(client, alice, session_id, bp, weight=60)
+    assert tick(client, alice, session_id, bp).json()["weight"] is None
+
+
+def test_two_copies_of_one_exercise_log_apart(client, db, alice, bench):
+    workout, heavy = bench
+    light = add_to_workout(client, alice, workout, {"id": heavy["exercise_id"]}, placement=2)
+    session_id = start(client, alice, workout).json()["id"]
+    assert tick(client, alice, session_id, heavy, set_number=1, reps=5, weight=80).status_code == 201
+    assert tick(client, alice, session_id, light, set_number=1, reps=15, weight=40).status_code == 201   # not a replace
+    assert len(read_rows(db, logged_sets_table, session_id=session_id)) == 2
+
+
+def test_tick_an_exercise_from_another_workout_is_refused(client, alice, open_session):
+    session_id, bp = open_session
+    other = make_workout(client, alice, "Pull 1")
+    other_slot = add_to_workout(client, alice, other, make_exercise(client, alice, "Pull-up", "back"))
+    for slot in (other_slot, {"id": 9999}):
+        response = tick(client, alice, session_id, slot)
+        assert (response.status_code, response.json()["detail"]) == (400, "this exercise is not in the session's workout")
+
+
+def test_tick_into_a_finished_session_is_refused(client, alice, open_session):
+    session_id, bp = open_session
+    finish(client, alice, session_id)
+    response = tick(client, alice, session_id, bp)
+    assert (response.status_code, response.json()["detail"]) == (400, "session already finished")
+
+
+@pytest.mark.parametrize("change", [{"reps": 0}, {"set_number": 0}, {"weight": -5}], ids=["reps 0", "set 0", "negative weight"])
+def test_tick_with_bad_numbers_is_refused(client, alice, open_session, change):
+    session_id, bp = open_session
+    body = {"exercise_in_workout_id": bp["id"], "set_number": 1, "reps": 8, **change}
+    assert client.post(f"/sessions/{session_id}/sets", json=body, headers=alice["headers"]).status_code == 422
+
+
+def test_tick_into_an_unknown_session_is_not_found(client, alice, bench):
+    workout, bp = bench
+    response = tick(client, alice, 9999, bp)
+    assert (response.status_code, response.json()["detail"]) == (404, "session not found")
+
+
+def test_fix_a_logged_set(client, alice, open_session):
+    session_id, bp = open_session
+    logged = tick(client, alice, session_id, bp, reps=8, weight=60).json()
+    url, h = f"/logged-sets/{logged['id']}", alice["headers"]
+
+    assert client.patch(url, json={"reps": 7}, headers=h).json() == {**logged, "reps": 7}
+    assert client.patch(url, json={"weight": 62.5}, headers=h).json() == {**logged, "reps": 7, "weight": 62.5}
+    assert client.patch(url, json={"reps": None}, headers=h).json()["reps"] == 7          # null reps is ignored
+    assert client.patch(url, json={"weight": None}, headers=h).json()["weight"] is None   # null weight = bodyweight
+
+
+def test_fix_cannot_change_which_set_it_was(client, alice, open_session):
+    session_id, bp = open_session
+    logged = tick(client, alice, session_id, bp).json()
+    response = client.patch(f"/logged-sets/{logged['id']}", json={"set_number": 5, "exercise_in_workout_id": 1}, headers=alice["headers"])
+    assert response.json() == logged       # unknown fields are dropped by the schema
+
+
+def test_undo_a_logged_set(client, db, alice, open_session):
+    session_id, bp = open_session
+    logged = tick(client, alice, session_id, bp).json()
+    assert client.delete(f"/logged-sets/{logged['id']}", headers=alice["headers"]).status_code == 204
+    assert read_rows(db, logged_sets_table, session_id=session_id) == []
+    assert client.delete(f"/logged-sets/{logged['id']}", headers=alice["headers"]).status_code == 404
+
+
+def test_fix_and_undo_still_work_after_finishing(client, alice, open_session):
+    session_id, bp = open_session
+    first = tick(client, alice, session_id, bp, set_number=1).json()
+    second = tick(client, alice, session_id, bp, set_number=2).json()
+    finish(client, alice, session_id)
+    assert client.patch(f"/logged-sets/{first['id']}", json={"reps": 6}, headers=alice["headers"]).status_code == 200
+    assert client.delete(f"/logged-sets/{second['id']}", headers=alice["headers"]).status_code == 204
+
+
+def test_unknown_logged_set_is_not_found(client, alice):
+    for response in (client.patch("/logged-sets/9999", json={"reps": 5}, headers=alice["headers"]),
+                     client.delete("/logged-sets/9999", headers=alice["headers"])):
+        assert (response.status_code, response.json()["detail"]) == (404, "logged set not found")
+
+
+def test_other_users_cannot_touch_your_sets(client, db, alice, bob, open_session):
+    session_id, bp = open_session
+    logged = tick(client, alice, session_id, bp, reps=8, weight=60).json()
+
+    response = tick(client, bob, session_id, bp)
+    assert (response.status_code, response.json()["detail"]) == (404, "session not found")
+    for response in (client.patch(f"/logged-sets/{logged['id']}", json={"reps": 1}, headers=bob["headers"]),
+                     client.delete(f"/logged-sets/{logged['id']}", headers=bob["headers"])):
+        assert (response.status_code, response.json()["detail"]) == (404, "logged set not found")
+
+    rows = read_rows(db, logged_sets_table, session_id=session_id)
+    assert [(r.reps, r.weight) for r in rows] == [(8, 60)]       # nothing changed
+
+
+def test_logged_sets_become_last_time(client, alice, bench):
+    """The whole loop through the API: start, tick, finish, start again."""
+    workout, bp = bench
+    session_id = start(client, alice, workout).json()["id"]
+    tick(client, alice, session_id, bp, set_number=1, reps=8, weight=60)
+    tick(client, alice, session_id, bp, set_number=2, reps=8, weight=60)
+    finish(client, alice, session_id)
+
+    slot = slot_in(start(client, alice, workout).json(), bp)
+    assert slot["last_time"] == [{"set_number": 1, "reps": 8, "weight": 60}, {"set_number": 2, "reps": 8, "weight": 60}]
+    assert (slot["goal_reached"], slot["progress_message"]) == (True, GOAL_REACHED_MESSAGE)
+    assert slot["logged_sets"] == []        # the new session starts empty
+
+
 # ---------------------------------------------------------------- every endpoint needs a token
 
 OPEN_ENDPOINTS = {("POST", "/users"), ("POST", "/users/token")}  # sign-up and login
