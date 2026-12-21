@@ -21,6 +21,7 @@ from auth import create_access_token
 from config import settings
 from main import app
 from models import logged_sets_table, sessions_table, workout_days_table
+from progress import GOAL_REACHED_MESSAGE
 from schemas.logged_sets_schemas import loggedSetCreate
 from schemas.sessions_schemas import sessionResponse
 
@@ -819,7 +820,8 @@ def test_start_other_workout_while_one_is_open_is_refused(client, db, alice):
 
     response = start(client, alice, pull)
     assert response.status_code == 409
-    assert response.json()["detail"]["session"] == open_session    # says which session is open
+    # says which session is open (the short form, without the exercises)
+    assert response.json()["detail"]["session"] == {k: v for k, v in open_session.items() if k != "exercises"}
     assert len(read_rows(db, sessions_table, user_id=alice["id"])) == 1
 
 
@@ -961,6 +963,133 @@ def test_delete_session_of_another_user_is_404(client, alice, bob):
     session = start(client, alice, make_workout(client, alice)).json()
     assert client.delete(f"/sessions/{session['id']}", headers=bob["headers"]).status_code == 404
     assert client.get(f"/sessions/{session['id']}", headers=alice["headers"]).status_code == 200
+
+
+# ---------------------------------------------------------------- last time and goal reached (step 3.4)
+# Logged sets go straight into the database until their routes exist (step 3.5).
+
+def do_session(client, db, user, workout, sets, finish=True):
+    """Start a session, log sets ([(slot, [(set number, reps, weight), ...]), ...]), finish it, return its id."""
+    session_id = start(client, user, workout).json()["id"]
+    for workout_exercise, logged in sets:
+        for set_number, reps, weight in logged:
+            add_logged_set(db, session_id, workout_exercise["id"], workout_exercise["exercise_id"], set_number, reps, weight)
+    if finish:
+        assert client.patch(f"/sessions/{session_id}", headers=user["headers"]).status_code == 200
+    return session_id
+
+
+def slot_in(body, workout_exercise):
+    """The exercise slot of a full session response."""
+    return next(e for e in body["exercises"] if e["id"] == workout_exercise["id"])
+
+
+@pytest.fixture
+def bench(client, alice):
+    """Push 1 with bench press planned as 2 sets of 8 at 60 kg; returns (workout, slot)."""
+    workout = make_workout(client, alice, "Push 1")
+    workout_exercise = add_to_workout(client, alice, workout, make_exercise(client, alice, "Bench press", "chest"))
+    make_set(client, alice, workout_exercise, set_number=1, rep_goal=8, weight=60)
+    make_set(client, alice, workout_exercise, set_number=2, rep_goal=8, weight=60)
+    return workout, workout_exercise
+
+
+def test_first_session_has_no_last_time(client, alice, bench):
+    workout, bp = bench
+    slot = slot_in(start(client, alice, workout).json(), bp)
+    assert slot["exercise"]["title"] == "Bench press"
+    assert [p["rep_goal"] for p in slot["planned_sets"]] == [8, 8]
+    assert (slot["last_time"], slot["goal_reached"], slot["progress_message"], slot["logged_sets"]) == ([], False, None, [])
+
+
+def test_last_time_comes_from_the_previous_session(client, db, alice, bench):
+    workout, bp = bench
+    do_session(client, db, alice, workout, [(bp, [(2, 6, 60), (1, 8, 60)])])
+    slot = slot_in(start(client, alice, workout).json(), bp)
+    assert slot["last_time"] == [{"set_number": 1, "reps": 8, "weight": 60}, {"set_number": 2, "reps": 6, "weight": 60}]
+
+
+def test_last_time_uses_the_most_recent_session(client, db, alice, bench):
+    workout, bp = bench
+    do_session(client, db, alice, workout, [(bp, [(1, 5, 60)])])
+    do_session(client, db, alice, workout, [(bp, [(1, 7, 60)])])
+    assert slot_in(start(client, alice, workout).json(), bp)["last_time"][0]["reps"] == 7
+
+
+def test_last_time_uses_only_the_same_workout(client, db, alice, bench):
+    workout, bp = bench
+    # the same exercise, done heavy in another workout
+    heavy = make_workout(client, alice, "Push 2")
+    heavy_bp = add_to_workout(client, alice, heavy, {"id": bp["exercise_id"]})
+    do_session(client, db, alice, heavy, [(heavy_bp, [(1, 3, 100)])])
+
+    assert slot_in(start(client, alice, workout).json(), bp)["last_time"] == []
+
+
+def test_last_time_ignores_the_current_unfinished_session(client, db, alice, bench):
+    workout, bp = bench
+    session_id = do_session(client, db, alice, workout, [(bp, [(1, 8, 60)])], finish=False)
+    body = client.get(f"/sessions/{session_id}", headers=alice["headers"]).json()
+    slot = slot_in(body, bp)
+    assert slot["last_time"] == []
+    assert [(s["set_number"], s["reps"]) for s in slot["logged_sets"]] == [(1, 8)]    # logged so far in this session
+
+
+def test_skipped_exercise_looks_further_back(client, db, alice, bench, public_exercise):
+    workout, bp = bench
+    squat = add_to_workout(client, alice, workout, public_exercise, placement=2)
+    do_session(client, db, alice, workout, [(bp, [(1, 8, 60)]), (squat, [(1, 5, 100)])])
+    do_session(client, db, alice, workout, [(bp, [(1, 9, 60)])])          # squat skipped
+    body = start(client, alice, workout).json()
+    assert slot_in(body, bp)["last_time"][0]["reps"] == 9
+    assert slot_in(body, squat)["last_time"] == [{"set_number": 1, "reps": 5, "weight": 100}]
+
+
+def test_new_exercise_slot_has_no_last_time(client, db, alice, bench, public_exercise):
+    workout, bp = bench
+    do_session(client, db, alice, workout, [(bp, [(1, 8, 60)])])
+    squat = add_to_workout(client, alice, workout, public_exercise, placement=2)
+    assert slot_in(start(client, alice, workout).json(), squat)["last_time"] == []
+
+
+def test_two_copies_of_one_exercise_stay_apart(client, db, alice, bench):
+    workout, heavy = bench
+    light = add_to_workout(client, alice, workout, {"id": heavy["exercise_id"]}, placement=2)
+    do_session(client, db, alice, workout, [(heavy, [(1, 5, 80)]), (light, [(1, 15, 40)])])
+    body = start(client, alice, workout).json()
+    assert slot_in(body, heavy)["last_time"] == [{"set_number": 1, "reps": 5, "weight": 80}]
+    assert slot_in(body, light)["last_time"] == [{"set_number": 1, "reps": 15, "weight": 40}]
+
+
+@pytest.mark.parametrize("last_sets, reached", [
+    ([(1, 8, 60), (2, 8, 60)], True),       # both sets hit 8
+    ([(1, 10, 60), (2, 9, 60)], True),      # more than the goal counts too
+    ([(1, 8, 60), (2, 7, 60)], False),      # one set short
+    ([(1, 8, 60)], False),                  # set 2 not done
+], ids=["exactly the goal", "above the goal", "one set short", "a set missing"])
+def test_goal_reached(client, db, alice, bench, last_sets, reached):
+    workout, bp = bench
+    do_session(client, db, alice, workout, [(bp, last_sets)])
+    slot = slot_in(start(client, alice, workout).json(), bp)
+    assert slot["goal_reached"] is reached
+    assert slot["progress_message"] == (GOAL_REACHED_MESSAGE if reached else None)
+
+
+def test_goal_reached_on_a_bodyweight_exercise(client, db, alice):
+    workout = make_workout(client, alice, "Pull 2")
+    pull_ups = add_to_workout(client, alice, workout, make_exercise(client, alice, "Pull-up", "back"))
+    response = client.post(f"/workout-exercises/{pull_ups['id']}/planned-sets", json={"set_number": 1, "rep_goal": 10}, headers=alice["headers"])
+    assert response.status_code == 201
+    do_session(client, db, alice, workout, [(pull_ups, [(1, 10, None)])])
+    slot = slot_in(start(client, alice, workout).json(), pull_ups)
+    assert (slot["goal_reached"], slot["progress_message"]) == (True, "well done! try a bit harder now")
+
+
+def test_get_session_returns_the_same_as_start(client, db, alice, bench):
+    workout, bp = bench
+    do_session(client, db, alice, workout, [(bp, [(1, 8, 60), (2, 8, 60)])])
+    started = start(client, alice, workout).json()
+    assert client.get(f"/sessions/{started['id']}", headers=alice["headers"]).json() == started
 
 
 # ---------------------------------------------------------------- every endpoint needs a token

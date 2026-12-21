@@ -1,11 +1,13 @@
 from datetime import UTC, datetime, timedelta
 from fastapi import APIRouter, HTTPException, Response, status, Depends
-from schemas.sessions_schemas import sessionFinish, sessionResponse
+from schemas.sessions_schemas import sessionFinish, sessionFullResponse, sessionResponse
 from typing import Annotated
 from sqlalchemy import select
+from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
-from models import Workouts_table, sessions_table
+from models import Workouts_table, exercises_in_workout_table, sessions_table
+from progress import goal_reached, last_time_by_slot, progress_message
 from auth import current_user
 
 router = APIRouter()
@@ -25,14 +27,54 @@ async def get_own_session(session_id : int, current_user, db : AsyncSession):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="session not found")
     return session
 
+async def full_session(session_id : int, db : AsyncSession) -> sessionFullResponse:
+    """The session with its workout's exercises, "last time", goal reached and the sets logged so far."""
+    slot = Workouts_table.exercises_in_workout
+    result = await db.execute(
+        select(sessions_table)
+        .where(sessions_table.id == session_id)
+        .options(
+            selectinload(sessions_table.logged_sets),
+            selectinload(sessions_table.workout).selectinload(slot).selectinload(exercises_in_workout_table.exercise),
+            selectinload(sessions_table.workout).selectinload(slot).selectinload(exercises_in_workout_table.planned_sets),
+        )
+        # reload the links even if this session object is already in memory
+        .execution_options(populate_existing=True)
+    )
+    session = result.scalars().one()
+
+    exercises = []
+    if session.workout:
+        slots = session.workout.exercises_in_workout
+        last_time = await last_time_by_slot(db, session.workout.id, [s.id for s in slots], session.id)
+        for s in slots:
+            last = last_time.get(s.id, [])
+            reached = goal_reached(s.planned_sets, last)
+            exercises.append({
+                "id": s.id,
+                "placement_in_workout": s.placement_in_workout,
+                "exercise": s.exercise,
+                "planned_sets": s.planned_sets,
+                "last_time": last,
+                "goal_reached": reached,
+                "progress_message": progress_message(reached),
+                "logged_sets": [logged for logged in session.logged_sets if logged.exercise_in_workout_id == s.id],
+            })
+
+    return sessionFullResponse.model_validate(
+        {**sessionResponse.model_validate(session).model_dump(), "exercises": exercises},
+        from_attributes=True,
+    )
+
 #gets:
-@router.get("/sessions/{session_id}", response_model=sessionResponse)
+@router.get("/sessions/{session_id}", response_model=sessionFullResponse)
 async def get_session(session_id : int, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
-    return await get_own_session(session_id, current_user, db)
+    session = await get_own_session(session_id, current_user, db)
+    return await full_session(session.id, db)
 
 #posts:
-@router.post("/workouts/{workout_id}/sessions", response_model=sessionResponse, status_code=status.HTTP_201_CREATED)
+@router.post("/workouts/{workout_id}/sessions", response_model=sessionFullResponse, status_code=status.HTTP_201_CREATED)
 async def start_session(workout_id : int, response : Response, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
     result = await db.execute(select(Workouts_table).where(Workouts_table.id == workout_id, Workouts_table.user_id == current_user.id))
@@ -47,7 +89,7 @@ async def start_session(workout_id : int, response : Response, current_user : cu
         if open_session.workout_id == workout_id:
             # Start on the same workout again (a reload, or a second tab) resumes it
             response.status_code = status.HTTP_200_OK
-            return open_session
+            return await full_session(open_session.id, db)
         # a different workout: refuse, and say which session is open so the page can offer to resume, finish or discard it
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail={
             "message": "another session is in progress",
@@ -63,9 +105,8 @@ async def start_session(workout_id : int, response : Response, current_user : cu
 
     db.add(new_session)
     await db.commit()
-    await db.refresh(new_session)
 
-    return new_session
+    return await full_session(new_session.id, db)
 
 
 #patch
