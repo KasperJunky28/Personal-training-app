@@ -1092,6 +1092,110 @@ def test_get_session_returns_the_same_as_start(client, db, alice, bench):
     assert client.get(f"/sessions/{started['id']}", headers=alice["headers"]).json() == started
 
 
+# ---------------------------------------------------------------- reorder a workout (step 3.10)
+
+@pytest.fixture
+def three_slots(client, alice):
+    """Push 1 with bench, squat and row at positions 1, 2, 3; returns (workout, [bench, squat, row])."""
+    workout = make_workout(client, alice, "Push 1")
+    slots = [add_to_workout(client, alice, workout, make_exercise(client, alice, title, part), placement=n)
+             for n, (title, part) in enumerate([("Bench press", "chest"), ("Squat", "legs"), ("Row", "back")], start=1)]
+    return workout, slots
+
+
+def reorder(client, user, workout, slot_ids):
+    return client.put(f"/workouts/{workout['id']}/order", json={"slot_ids": slot_ids}, headers=user["headers"])
+
+
+def order_now(client, user, workout):
+    """[(slot id, position), ...] as stored, read back through the API."""
+    slots = client.get(f"/workouts/{workout['id']}/workout-exercises", headers=user["headers"]).json()
+    return sorted((s["id"], s["placement_in_workout"]) for s in slots)
+
+
+def test_reorder_swaps_two_exercises(client, alice, three_slots):
+    workout, (bench, squat, row) = three_slots
+    response = reorder(client, alice, workout, [squat["id"], bench["id"], row["id"]])
+    assert response.status_code == 200
+    assert [(s["id"], s["placement_in_workout"]) for s in response.json()] == [(squat["id"], 1), (bench["id"], 2), (row["id"], 3)]
+    assert order_now(client, alice, workout) == sorted([(squat["id"], 1), (bench["id"], 2), (row["id"], 3)])
+
+
+def test_reorder_moves_any_exercise_anywhere(client, alice, three_slots):
+    workout, (bench, squat, row) = three_slots
+    assert reorder(client, alice, workout, [row["id"], squat["id"], bench["id"]]).status_code == 200
+    assert order_now(client, alice, workout) == sorted([(row["id"], 1), (squat["id"], 2), (bench["id"], 3)])
+
+
+def test_reorder_closes_gaps(client, alice):
+    workout = make_workout(client, alice, "Push 1")
+    first = add_to_workout(client, alice, workout, make_exercise(client, alice, "Bench press", "chest"), placement=3)
+    second = add_to_workout(client, alice, workout, make_exercise(client, alice, "Row", "back"), placement=7)
+    assert reorder(client, alice, workout, [first["id"], second["id"]]).status_code == 200
+    assert order_now(client, alice, workout) == sorted([(first["id"], 1), (second["id"], 2)])
+
+
+def test_reorder_an_empty_workout(client, alice):
+    workout = make_workout(client, alice, "Rest day")
+    response = reorder(client, alice, workout, [])
+    assert (response.status_code, response.json()) == (200, [])
+
+
+def test_reorder_keeps_the_slots_and_their_history(client, db, alice, bench, public_exercise):
+    workout, bp = bench
+    squat = add_to_workout(client, alice, workout, public_exercise, placement=2)
+    do_session(client, db, alice, workout, [(bp, [(1, 8, 60), (2, 8, 60)]), (squat, [(1, 5, 100)])])
+    assert reorder(client, alice, workout, [squat["id"], bp["id"]]).status_code == 200
+
+    body = start(client, alice, workout).json()
+    assert [e["id"] for e in body["exercises"]] == [squat["id"], bp["id"]]      # new order
+    assert slot_in(body, bp)["placement_in_workout"] == 2
+    assert slot_in(body, bp)["last_time"] == [{"set_number": 1, "reps": 8, "weight": 60}, {"set_number": 2, "reps": 8, "weight": 60}]
+    assert slot_in(body, bp)["goal_reached"] is True
+    assert [p["rep_goal"] for p in slot_in(body, bp)["planned_sets"]] == [8, 8]  # planned sets moved with it
+    assert slot_in(body, squat)["last_time"] == [{"set_number": 1, "reps": 5, "weight": 100}]
+
+
+def test_reorder_same_exercise_twice_is_refused(client, alice, three_slots):
+    workout, (bench, squat, row) = three_slots
+    response = reorder(client, alice, workout, [bench["id"], bench["id"], squat["id"], row["id"]])
+    assert response.status_code == 422
+    assert order_now(client, alice, workout) == sorted([(bench["id"], 1), (squat["id"], 2), (row["id"], 3)])  # nothing changed
+
+
+@pytest.mark.parametrize("change", ["missing", "extra", "made up"])
+def test_reorder_must_list_every_exercise_exactly_once(client, alice, three_slots, change):
+    workout, (bench, squat, row) = three_slots
+    other = make_workout(client, alice, "Pull 1")
+    other_slot = add_to_workout(client, alice, other, make_exercise(client, alice, "Pull-up", "back"))
+    slot_ids = {
+        "missing": [bench["id"], squat["id"]],                               # row left out
+        "extra": [bench["id"], squat["id"], row["id"], other_slot["id"]],    # a slot of another workout
+        "made up": [bench["id"], squat["id"], 9999],                         # not a slot at all
+    }[change]
+    response = reorder(client, alice, workout, slot_ids)
+    assert response.status_code == 400
+    assert response.json()["detail"] == "the order must list every exercise in the workout exactly once"
+    assert order_now(client, alice, workout) == sorted([(bench["id"], 1), (squat["id"], 2), (row["id"], 3)])  # nothing changed
+
+
+def test_reorder_another_users_workout_is_not_found(client, alice, bob, three_slots):
+    workout, (bench, squat, row) = three_slots
+    response = reorder(client, bob, workout, [row["id"], squat["id"], bench["id"]])
+    assert (response.status_code, response.json()["detail"]) == (404, "workout not found")
+    assert order_now(client, alice, workout) == sorted([(bench["id"], 1), (squat["id"], 2), (row["id"], 3)])
+
+
+def test_reorder_unknown_workout_is_not_found(client, alice):
+    assert reorder(client, alice, {"id": 9999}, []).status_code == 404
+
+
+def test_single_slot_patch_still_works(client, alice, three_slots):
+    workout, (bench, squat, row) = three_slots
+    response = client.patch(f"/workout-exercises/{row['id']}", json={"placement_in_workout": 4}, headers=alice["headers"])
+    assert (response.status_code, response.json()["placement_in_workout"]) == (200, 4)
+
+
 # ---------------------------------------------------------------- every endpoint needs a token
 
 OPEN_ENDPOINTS = {("POST", "/users"), ("POST", "/users/token")}  # sign-up and login
