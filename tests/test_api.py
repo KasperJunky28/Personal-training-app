@@ -1362,6 +1362,71 @@ def test_logged_sets_become_last_time(client, alice, bench):
     assert slot["logged_sets"] == []        # the new session starts empty
 
 
+# ---------------------------------------------------------------- the list of sessions (step 3.7)
+
+def list_sessions(client, user, query=""):
+    return client.get(f"/users/{user['id']}/sessions{query}", headers=user["headers"])
+
+
+@pytest.fixture
+def three_sessions(client, db, alice):
+    """Three finished sessions, saved out of order; returns their ids from newest to oldest."""
+    workout = make_workout(client, alice, "Push 1")
+    ids = {days_ago: add_session(db, alice["id"], workout["id"], started_at=START - timedelta(days=days_ago),
+                                 finished_at=END - timedelta(days=days_ago)) for days_ago in (2, 0, 5)}
+    return [ids[0], ids[2], ids[5]]
+
+
+def test_no_sessions_yet(client, alice):
+    response = list_sessions(client, alice)
+    assert (response.status_code, response.json()) == (200, [])
+
+
+def test_sessions_are_listed_newest_first(client, alice, three_sessions):
+    response = list_sessions(client, alice)
+    assert response.status_code == 200
+    assert [s["id"] for s in response.json()] == three_sessions
+    # the short form: no exercises
+    assert set(response.json()[0]) == {"id", "user_id", "workout_id", "workout_title", "started_at", "finished_at"}
+
+
+def test_sessions_list_includes_the_open_one(client, alice, bench):
+    workout, _ = bench
+    session_id = start(client, alice, workout).json()["id"]
+    sessions = list_sessions(client, alice).json()
+    assert [(s["id"], s["finished_at"]) for s in sessions] == [(session_id, None)]
+
+
+def test_sessions_list_limit(client, alice, three_sessions):
+    assert [s["id"] for s in list_sessions(client, alice, "?limit=2").json()] == three_sessions[:2]
+    assert len(list_sessions(client, alice, "?limit=100").json()) == 3
+
+
+@pytest.mark.parametrize("limit", ["0", "101", "abc"])
+def test_sessions_list_bad_limit_is_refused(client, alice, limit):
+    assert list_sessions(client, alice, f"?limit={limit}").status_code == 422
+
+
+def test_sessions_list_shows_only_your_own(client, alice, bob, three_sessions):
+    assert list_sessions(client, bob).json() == []
+    response = client.get(f"/users/{alice['id']}/sessions", headers=bob["headers"])
+    assert (response.status_code, response.json()["detail"]) == (403, "Not Authorized")
+
+
+def test_old_session_never_shows_a_later_one_as_last_time(client, db, alice, bench):
+    workout, bp = bench
+    first = do_session(client, db, alice, workout, [(bp, [(1, 5, 50)])])
+    second = do_session(client, db, alice, workout, [(bp, [(1, 8, 60), (2, 8, 60)])])
+    third = do_session(client, db, alice, workout, [(bp, [(1, 9, 70)])])
+
+    def slot(session_id):
+        return slot_in(client.get(f"/sessions/{session_id}", headers=alice["headers"]).json(), bp)
+
+    assert (slot(first)["last_time"], slot(first)["goal_reached"]) == ([], False)     # nothing came before it
+    assert (slot(second)["last_time"][0]["reps"], slot(second)["goal_reached"]) == (5, False)
+    assert (slot(third)["last_time"][0]["reps"], slot(third)["goal_reached"]) == (8, True)
+
+
 # ---------------------------------------------------------------- every endpoint needs a token
 
 OPEN_ENDPOINTS = {("POST", "/users"), ("POST", "/users/token")}  # sign-up and login

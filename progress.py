@@ -3,6 +3,7 @@
 Kept apart from the routes so the rules are easy to read and test, and so the AI coach
 (Phase 9 of the plan) can later replace the placeholder message in one place.
 """
+from datetime import datetime
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 from models import logged_sets_table, sessions_table
@@ -11,9 +12,11 @@ from models import logged_sets_table, sessions_table
 GOAL_REACHED_MESSAGE = "well done! try a bit harder now"
 
 
-async def last_time_by_slot(db : AsyncSession, workout_id : int, slot_ids : list[int], current_session_id : int) -> dict[int, list[logged_sets_table]]:
+async def last_time_by_slot(db : AsyncSession, workout_id : int, slot_ids : list[int], before : datetime) -> dict[int, list[logged_sets_table]]:
     """For each exercise slot, the sets logged the last time it was done in this workout.
 
+    `before` is when the session being looked at started: only sessions that started earlier
+    count, so an old session never shows a later one as its "last time".
     Only finished sessions of the same workout count. If a slot was skipped in the most
     recent session, it looks further back. Slots never done before are left out.
     """
@@ -26,7 +29,7 @@ async def last_time_by_slot(db : AsyncSession, workout_id : int, slot_ids : list
         .where(
             sessions_table.workout_id == workout_id,
             sessions_table.finished_at.is_not(None),
-            sessions_table.id != current_session_id,
+            sessions_table.started_at < before,
             logged_sets_table.exercise_in_workout_id.in_(slot_ids),
         )
         # newest session first; inside a session, later logs win if a set was logged twice

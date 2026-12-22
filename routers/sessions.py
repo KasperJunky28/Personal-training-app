@@ -1,5 +1,5 @@
 from datetime import UTC, datetime, timedelta
-from fastapi import APIRouter, HTTPException, Response, status, Depends
+from fastapi import APIRouter, HTTPException, Query, Response, status, Depends
 from schemas.sessions_schemas import sessionFinish, sessionFullResponse, sessionResponse
 from typing import Annotated
 from sqlalchemy import select
@@ -46,7 +46,7 @@ async def full_session(session_id : int, db : AsyncSession) -> sessionFullRespon
     exercises = []
     if session.workout:
         slots = session.workout.exercises_in_workout
-        last_time = await last_time_by_slot(db, session.workout.id, [s.id for s in slots], session.id)
+        last_time = await last_time_by_slot(db, session.workout.id, [s.id for s in slots], session.started_at)
         for s in slots:
             last = last_time.get(s.id, [])
             reached = goal_reached(s.planned_sets, last)
@@ -67,6 +67,23 @@ async def full_session(session_id : int, db : AsyncSession) -> sessionFullRespon
     )
 
 #gets:
+@router.get("/users/{user_id}/sessions", response_model=list[sessionResponse])
+async def get_user_sessions(user_id : int, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)],
+                            limit : Annotated[int | None, Query(ge=1, le=100)] = None):
+
+    if user_id != current_user.id:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not Authorized")
+
+    # newest first, a session still in progress included; no limit = all of them
+    result = await db.execute(
+        select(sessions_table)
+        .where(sessions_table.user_id == user_id)
+        .order_by(sessions_table.started_at.desc(), sessions_table.id.desc())
+        .limit(limit)
+    )
+    return result.scalars().all()
+
+
 @router.get("/sessions/{session_id}", response_model=sessionFullResponse)
 async def get_session(session_id : int, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
