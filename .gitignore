@@ -21,3 +21,6 @@ __pycache__/
 .vscode/
 .idea/
 .DS_Store
+
+# Personal roadmap (not shared)
+docs/app-plan.md
