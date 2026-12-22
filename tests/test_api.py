@@ -1427,6 +1427,106 @@ def test_old_session_never_shows_a_later_one_as_last_time(client, db, alice, ben
     assert (slot(third)["last_time"][0]["reps"], slot(third)["goal_reached"]) == (8, True)
 
 
+# ---------------------------------------------------------------- history is safe (step 3.8)
+
+def remove(client, user, url):
+    return client.delete(url, headers=user["headers"])
+
+
+def test_deleting_a_workout_keeps_its_history(client, db, alice, bench):
+    workout, bp = bench
+    session_id = do_session(client, db, alice, workout, [(bp, [(1, 8, 60)])])
+    assert remove(client, alice, f"/workouts/{workout['id']}").status_code == 204
+
+    session, = read_rows(db, sessions_table)
+    assert (session.id, session.workout_id, session.workout_title) == (session_id, None, "Push 1")
+    logged, = read_rows(db, logged_sets_table)
+    assert (logged.exercise_in_workout_id, logged.exercise_id, logged.reps, logged.weight) == (None, bp["exercise_id"], 8, 60)
+
+    # still listed, and still opens
+    assert [(s["id"], s["workout_id"]) for s in list_sessions(client, alice).json()] == [(session_id, None)]
+    response = client.get(f"/sessions/{session_id}", headers=alice["headers"])
+    assert (response.status_code, response.json()["exercises"]) == (200, [])
+
+
+def test_removing_an_exercise_keeps_its_logged_sets(client, db, alice, bench, public_exercise):
+    workout, bp = bench
+    squat = add_to_workout(client, alice, workout, public_exercise, placement=2)
+    do_session(client, db, alice, workout, [(bp, [(1, 8, 60)]), (squat, [(1, 5, 100)])])
+    assert remove(client, alice, f"/workout-exercises/{bp['id']}").status_code == 204
+
+    rows = {r.exercise_id: r for r in read_rows(db, logged_sets_table)}
+    assert (rows[bp["exercise_id"]].exercise_in_workout_id, rows[bp["exercise_id"]].reps) == (None, 8)
+    assert rows[squat["exercise_id"]].exercise_in_workout_id == squat["id"]      # the other exercise is untouched
+    assert read_rows(db, sessions_table)[0].workout_id == workout["id"]          # so is the session
+
+
+def test_new_exercise_never_picks_up_old_history(client, db, alice, bench):
+    """SQLite can give a deleted row's id to the next new row."""
+    workout, bp = bench
+    do_session(client, db, alice, workout, [(bp, [(1, 8, 60)])])
+    remove(client, alice, f"/workout-exercises/{bp['id']}")
+    raise_ = add_to_workout(client, alice, workout, make_exercise(client, alice, "Lateral raise", "shoulders"))
+    assert raise_["id"] == bp["id"]          # the id really was reused, so this test checks something
+    assert slot_in(start(client, alice, workout).json(), raise_)["last_time"] == []
+
+
+def test_new_workout_never_picks_up_old_sessions(client, db, alice, bench):
+    workout, bp = bench
+    session_id = do_session(client, db, alice, workout, [(bp, [(1, 8, 60)])])
+    remove(client, alice, f"/workouts/{workout['id']}")
+    legs = make_workout(client, alice, "Legs")
+    assert legs["id"] == workout["id"]       # the id really was reused
+    assert client.get(f"/sessions/{session_id}", headers=alice["headers"]).json()["workout_id"] is None
+
+
+def test_exercise_with_logged_history_cannot_be_deleted(client, db, alice, bench):
+    workout, bp = bench
+    do_session(client, db, alice, workout, [(bp, [(1, 8, 60)])])
+    remove(client, alice, f"/workout-exercises/{bp['id']}")      # no longer in any workout
+    response = remove(client, alice, f"/exercises/{bp['exercise_id']}")
+    assert (response.status_code, response.json()["detail"]) == (409, "exercise has logged history")
+
+
+def test_exercise_without_history_can_be_deleted(client, alice, bench):
+    _, bp = bench
+    remove(client, alice, f"/workout-exercises/{bp['id']}")
+    assert remove(client, alice, f"/exercises/{bp['exercise_id']}").status_code == 204
+
+
+@pytest.mark.parametrize("ending", ["finish", "discard"])
+def test_workout_in_progress_cannot_be_deleted(client, alice, bench, ending):
+    workout, _ = bench
+    session_id = start(client, alice, workout).json()["id"]
+    response = remove(client, alice, f"/workouts/{workout['id']}")
+    assert (response.status_code, response.json()["detail"]) == (409, "finish or discard the session first")
+
+    if ending == "finish":
+        finish(client, alice, session_id)
+    else:
+        assert remove(client, alice, f"/sessions/{session_id}").status_code == 204
+    assert remove(client, alice, f"/workouts/{workout['id']}").status_code == 204
+
+
+def test_another_workout_can_be_deleted_during_a_session(client, alice, bench):
+    workout, _ = bench
+    other = make_workout(client, alice, "Pull 1")
+    start(client, alice, workout)
+    assert remove(client, alice, f"/workouts/{other['id']}").status_code == 204
+
+
+def test_deleting_a_user_removes_their_history_only(client, db, alice, bob, bench):
+    workout, bp = bench
+    do_session(client, db, alice, workout, [(bp, [(1, 8, 60)])])
+    start(client, alice, workout)            # an open session doesn't stop you from deleting your account
+    bobs = make_workout(client, bob, "Pull 1")
+    bobs_session = start(client, bob, bobs).json()["id"]
+
+    assert remove(client, alice, f"/users/{alice['id']}").status_code == 204
+    assert [s.id for s in read_rows(db, sessions_table)] == [bobs_session]
+    assert read_rows(db, logged_sets_table) == []
+
+
 # ---------------------------------------------------------------- every endpoint needs a token
 
 OPEN_ENDPOINTS = {("POST", "/users"), ("POST", "/users/token")}  # sign-up and login

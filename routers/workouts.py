@@ -5,7 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
-from models import Users_table, Workouts_table, workout_days_table, exercises_in_workout_table
+from models import Users_table, Workouts_table, workout_days_table, exercises_in_workout_table, sessions_table
 from auth import current_user
 
 router = APIRouter()
@@ -92,5 +92,11 @@ async def delete_workout(workout_id : int, current_user : current_user, db : Ann
     if not workout:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="workout not found")
 
+    # an open session without its workout would have no exercises, and would block starting another one
+    result = await db.execute(select(sessions_table).where(sessions_table.workout_id == workout_id, sessions_table.finished_at.is_(None)))
+    if result.scalars().first():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="finish or discard the session first")
+
+    # its past sessions stay: their workout_id becomes empty (see Workouts_table.sessions)
     await db.delete(workout)
     await db.commit()

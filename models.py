@@ -37,6 +37,8 @@ class Workouts_table(Base):
         cascade="all, delete-orphan",
         order_by="exercises_in_workout_table.placement_in_workout",
     )
+    # no delete cascade: deleting the workout keeps its sessions and empties their workout_id
+    sessions: Mapped[list["sessions_table"]] = relationship(back_populates="workout")
 
 class workout_days_table(Base):
     """One row per day a workout is assigned to: Push 1 on Sunday and Thursday = two rows."""
@@ -81,6 +83,8 @@ class exercises_in_workout_table(Base):
         cascade="all, delete-orphan",
         order_by="planned_sets_table.set_number",
     )
+    # no delete cascade: removing the exercise keeps its logged sets and empties their exercise_in_workout_id
+    logged_sets: Mapped[list["logged_sets_table"]] = relationship(back_populates="exercise_in_workout")
 
 class planned_sets_table(Base):
     """The target for one set in a workout's plan. What was actually done goes in logged sets (Phase 3)."""
@@ -113,7 +117,7 @@ class sessions_table(Base):
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
     user: Mapped["Users_table"] = relationship(back_populates="sessions")
-    workout: Mapped["Workouts_table | None"] = relationship()
+    workout: Mapped["Workouts_table | None"] = relationship(back_populates="sessions")
     logged_sets: Mapped[list["logged_sets_table"]] = relationship(
         back_populates="session",
         cascade="all, delete-orphan",
@@ -139,5 +143,5 @@ class logged_sets_table(Base):
     weight: Mapped[float | None] = mapped_column(Float, nullable=True)
 
     session: Mapped["sessions_table"] = relationship(back_populates="logged_sets")
-    exercise_in_workout: Mapped["exercises_in_workout_table | None"] = relationship()
+    exercise_in_workout: Mapped["exercises_in_workout_table | None"] = relationship(back_populates="logged_sets")
     exercise: Mapped["exercises_table"] = relationship()
