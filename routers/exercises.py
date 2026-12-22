@@ -4,7 +4,7 @@ from typing import Annotated
 from sqlalchemy import select, or_
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
-from models import Users_table, exercises_table, exercises_in_workout_table
+from models import Users_table, exercises_table, exercises_in_workout_table, logged_sets_table
 from auth import current_user
 
 router = APIRouter()
@@ -112,6 +112,11 @@ async def delete_exercise(exercise_id : int, current_user : current_user, db : A
     result = await db.execute(select(exercises_in_workout_table).where(exercises_in_workout_table.exercise_id == exercise_id))
     if result.scalars().first():
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="exercise is used in a workout")
+
+    # past sessions need the exercise to know what was lifted
+    result = await db.execute(select(logged_sets_table).where(logged_sets_table.exercise_id == exercise_id).limit(1))
+    if result.scalars().first():
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="exercise has logged history")
     
     await db.delete(exercise)
     await db.commit()

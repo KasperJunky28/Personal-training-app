@@ -1,5 +1,5 @@
 from fastapi import APIRouter, HTTPException, status, Depends
-from schemas.exercises_in_workout_schemas import exercise_in_workout_Create, exercise_in_workout_response, exercise_in_workout_update
+from schemas.exercises_in_workout_schemas import exercise_in_workout_Create, exercise_in_workout_response, exercise_in_workout_update, workoutOrder
 from typing import Annotated
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -86,6 +86,30 @@ async def update_exercise_in_workout_partial(workout_exercise_id : int, new_data
     await db.refresh(exercise)
 
     return exercise
+
+
+#put
+@router.put("/workouts/{workout_id}/order", response_model=list[exercise_in_workout_response])
+async def reorder_exercises_in_workout(workout_id : int, order : workoutOrder, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
+
+    # another user's workout is reported as not found
+    result = await db.execute(select(Workouts_table).where(Workouts_table.id == workout_id, Workouts_table.user_id == current_user.id))
+    if not result.scalars().first():
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="workout not found")
+
+    result = await db.execute(select(exercises_in_workout_table).where(exercises_in_workout_table.workout_id == workout_id))
+    slots = {slot.id: slot for slot in result.scalars().all()}
+
+    # duplicates are already refused by the schema, so equal sets = every slot listed exactly once
+    if set(order.slot_ids) != set(slots):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="the order must list every exercise in the workout exactly once")
+
+    # first in the list gets position 1, the next 2, and so on
+    for position, slot_id in enumerate(order.slot_ids, start=1):
+        slots[slot_id].placement_in_workout = position
+    await db.commit()
+
+    return [slots[slot_id] for slot_id in order.slot_ids]
 
 
 #delete
