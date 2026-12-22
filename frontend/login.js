@@ -9,8 +9,8 @@ const formError = document.getElementById("form-error");
 const togglePasswordButton = document.getElementById("toggle-password");
 const submitButton = form.querySelector(".submit");
 
-// Where to go after a successful login. The home page doesn't exist yet: change this once it does.
-const PAGE_AFTER_LOGIN = "/";
+// Where to go after a successful login.
+const PAGE_AFTER_LOGIN = "/workouts";
 
 // ---------- Show / hide the password ----------
 

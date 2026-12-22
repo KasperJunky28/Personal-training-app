@@ -1559,10 +1559,18 @@ def test_signup_page_is_served(client):
     assert client.get("/frontend/signup.js").status_code == 200
 
 
+# no token is sent: the page has no personal data, its JavaScript gets that from the API
+def test_workouts_page_is_served(client):
+    response = client.get("/workouts")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("text/html")
+
+
 @pytest.mark.parametrize("name, content_type", [
     ("app.css", "text/css"),
     ("auth.css", "text/css"),
     ("api.js", "text/javascript"),  # the browser refuses to import a file of another type
+    ("topbar.js", "text/javascript"),
 ])
 def test_shared_frontend_file_is_served(client, name, content_type):
     response = client.get(f"/frontend/{name}")

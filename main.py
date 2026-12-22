@@ -37,6 +37,10 @@ async def login_page():
 async def signup_page():
     return FileResponse("frontend/signup.html", headers=NO_CACHE)
 
+@app.get("/workouts", include_in_schema=False)
+async def workouts_page():
+    return FileResponse("frontend/workouts.html", headers=NO_CACHE)
+
 app.include_router(users.router, prefix="/users", tags=["users"])
 app.include_router(exercises.router, prefix="/exercises", tags=["exercises"])
 app.include_router(workouts.router, tags=["workouts"])

@@ -7,8 +7,8 @@ const formError = document.getElementById("form-error");
 const togglePasswordButton = document.getElementById("toggle-password");
 const submitButton = form.querySelector(".submit");
 
-// Where to go after signing up. The home page doesn't exist yet: change this once it does.
-const PAGE_AFTER_LOGIN = "/";
+// Where to go after signing up.
+const PAGE_AFTER_LOGIN = "/workouts";
 const MIN_PASSWORD_LENGTH = 8; // same as UserCreate in schemas/users_schemas.py
 
 // Every field, keyed by the name the API uses for it
