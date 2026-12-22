@@ -1,60 +1,8 @@
-/* Shared by the login and sign-up pages */
-
-:root {
-  --blue: #1d2bd8;
-  --blue-dark: #1620ac;
-  --blue-light: #7d87ee;
-  --ink: #14141a;
-  --muted: #5b5e6b;
-  --border: #8a8d99;
-  --error: #b3261e;
-  --radius: 4px;
-}
-
-* {
-  box-sizing: border-box;
-}
-
-/* Keeps "hidden" working on elements that set their own display */
-[hidden] {
-  display: none !important;
-}
+/* Only for the login and sign-up pages. The shared styles are in app.css, which is loaded first. */
 
 body {
-  margin: 0;
-  min-height: 100vh;
   display: flex;
   flex-wrap: wrap; /* on narrow screens the art moves below the form */
-  background: #fff;
-  color: var(--ink);
-  font-family: "IBM Plex Sans", Arial, sans-serif;
-  font-size: 16px;
-}
-
-button,
-input {
-  font-family: inherit;
-}
-
-button {
-  border: 0;
-  cursor: pointer;
-}
-
-button:focus-visible,
-a:focus-visible {
-  outline: 3px solid var(--blue-light);
-  outline-offset: 2px;
-}
-
-.icon {
-  width: 22px;
-  height: 22px;
-  fill: none;
-  stroke: currentColor;
-  stroke-width: 1.8;
-  stroke-linecap: round;
-  stroke-linejoin: round;
 }
 
 /* ---------- Form side ---------- */
@@ -75,26 +23,6 @@ a:focus-visible {
 
 .brand {
   margin: 0 auto;
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  font-size: 18px;
-  font-weight: 700;
-}
-
-.brand-mark {
-  width: 36px;
-  height: 36px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-radius: var(--radius);
-  background: var(--blue);
-  color: #fff;
-}
-
-.brand-mark .icon {
-  stroke-width: 2.4;
 }
 
 .content {
@@ -113,60 +41,6 @@ h1 {
   letter-spacing: -0.01em;
 }
 
-.alert {
-  margin: 0;
-  padding: 14px 16px;
-  border-radius: var(--radius);
-  background: #fbe9e7;
-  color: #8c1d16;
-  line-height: 1.4;
-}
-
-.form {
-  display: flex;
-  flex-direction: column;
-  gap: 22px;
-}
-
-.field {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.field label {
-  font-size: 15px;
-  font-weight: 500;
-}
-
-.control {
-  display: flex;
-  align-items: center;
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: #fff;
-}
-
-.control:focus-within {
-  box-shadow: 0 0 0 2px var(--blue);
-}
-
-.control:has(input[aria-invalid="true"]) {
-  border-color: var(--error);
-}
-
-.control input {
-  flex: 1;
-  min-width: 0;
-  height: 52px;
-  padding: 0 16px;
-  border: 0;
-  outline: none; /* the focus ring is drawn on .control */
-  background: transparent;
-  color: var(--ink);
-  font-size: 17px;
-}
-
 /* First and last name side by side */
 .field-row {
   display: grid;
@@ -180,16 +54,6 @@ h1 {
   .field-row {
     grid-template-columns: minmax(0, 1fr);
   }
-}
-
-.field-hint {
-  color: var(--muted);
-  font-size: 15px;
-}
-
-.field-error {
-  color: var(--error);
-  font-size: 15px;
 }
 
 .toggle-password {
@@ -213,23 +77,7 @@ h1 {
 }
 
 .submit {
-  height: 54px;
   margin-top: 4px;
-  border-radius: var(--radius);
-  background: var(--blue);
-  color: #fff;
-  font-size: 17px;
-  font-weight: 700;
-}
-
-.submit:hover {
-  background: var(--blue-dark);
-}
-
-/* While the form is being sent */
-.submit:disabled {
-  background: var(--blue-light);
-  cursor: progress;
 }
 
 .switch-page {
@@ -237,31 +85,12 @@ h1 {
   flex-direction: column;
   gap: 12px;
   padding-top: 24px;
-  border-top: 1px solid #d9dbe3;
+  border-top: 1px solid var(--line);
 }
 
 .switch-page p {
   margin: 0;
   color: var(--muted);
-}
-
-/* A link that looks like a button */
-.button-outline {
-  height: 54px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  text-decoration: none;
-  border: 1px solid var(--blue);
-  border-radius: var(--radius);
-  background: #fff;
-  color: var(--blue);
-  font-size: 17px;
-  font-weight: 700;
-}
-
-.button-outline:hover {
-  background: #eceeff;
 }
 
 /* Side by side (the form and the art fit next to each other: 520px + 560px).

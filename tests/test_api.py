@@ -1549,7 +1549,6 @@ def test_login_page_is_served(client):
     response = client.get("/login")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
-    assert client.get("/frontend/auth.css").status_code == 200
     assert client.get("/frontend/login.js").status_code == 200
 
 
@@ -1558,3 +1557,14 @@ def test_signup_page_is_served(client):
     assert response.status_code == 200
     assert response.headers["content-type"].startswith("text/html")
     assert client.get("/frontend/signup.js").status_code == 200
+
+
+@pytest.mark.parametrize("name, content_type", [
+    ("app.css", "text/css"),
+    ("auth.css", "text/css"),
+    ("api.js", "text/javascript"),  # the browser refuses to import a file of another type
+])
+def test_shared_frontend_file_is_served(client, name, content_type):
+    response = client.get(f"/frontend/{name}")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith(content_type)
