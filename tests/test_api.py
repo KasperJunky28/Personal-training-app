@@ -98,7 +98,8 @@ def test_login_returns_token_with_user_id_and_expiry(client, alice):
     assert response.json()["token_type"] == "bearer"
     payload = jwt.decode(response.json()["access_token"], settings.secret_key.get_secret_value(), algorithms=[settings.algorithm])
     assert payload["sub"] == str(alice["id"])
-    assert "exp" in payload
+    days_left = (payload["exp"] - datetime.now(UTC).timestamp()) / (24 * 60 * 60)
+    assert days_left == pytest.approx(7, abs=0.01)
 
 
 def test_login_email_is_case_insensitive(client, alice):
@@ -1544,6 +1545,12 @@ def test_endpoint_without_token(client, method, path):
 
 
 # ---------------------------------------------------------------- pages
+
+def test_home_goes_to_workouts(client):
+    response = client.get("/", follow_redirects=False)
+    assert response.status_code == 307
+    assert response.headers["location"] == "/workouts"
+
 
 def test_login_page_is_served(client):
     response = client.get("/login")

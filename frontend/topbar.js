@@ -1,7 +1,4 @@
-// The bar at the top of every page: draws it, shows the user's name, opens the menu, and logs out.
-// A page needs <header class="topbar" id="topbar"></header> and this file as a module.
-
-import { clearToken, get } from "./api.js";
+import { clearToken, get, getToken } from "./api.js";
 
 const TOPBAR_HTML = `
   <a class="brand" href="/workouts" aria-label="Training Log">
@@ -74,6 +71,14 @@ document.addEventListener("keydown", (event) => {
 document.getElementById("log-out").addEventListener("click", () => {
   clearToken();
   window.location.assign("/login");
+});
+
+// The Back button can bring this page back exactly as it was, without loading it again
+// ("persisted"). If the user has logged out since, they must not see it.
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted && !getToken()) {
+    window.location.replace("/login");
+  }
 });
 
 // ---------- Name ----------

@@ -32,7 +32,11 @@ const request = async function (path, method, body) {
   }
   if (response.status === 401) {
     clearToken();
-    window.location.assign("/login");
+    // "next" tells the login page where to come back to
+    const page = encodeURIComponent(
+      window.location.pathname + window.location.search,
+    );
+    window.location.assign(`/login?next=${page}`);
     throw new Error("not logged in");
   }
   if (response.status === 204) {

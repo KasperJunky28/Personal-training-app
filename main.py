@@ -1,7 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from database import Base, engine
 from routers import users, workouts, planned_sets, exercises, exercises_in_workout, sessions, logged_sets
@@ -28,6 +28,11 @@ class NoCacheStaticFiles(StaticFiles):
         return response
 
 app.mount("/frontend", NoCacheStaticFiles(directory="frontend"), name="frontend")
+
+# a temporary redirect (307): browsers don't remember it, so it can point to the dashboard later
+@app.get("/", include_in_schema=False)
+async def home_page():
+    return RedirectResponse("/workouts")
 
 @app.get("/login", include_in_schema=False)
 async def login_page():
