@@ -1583,3 +1583,68 @@ def test_shared_frontend_file_is_served(client, name, content_type):
     response = client.get(f"/frontend/{name}")
     assert response.status_code == 200
     assert response.headers["content-type"].startswith(content_type)
+
+
+# ---------------------------------------------------------------- errors: a page for people, JSON for our JavaScript (step 4.4)
+
+# What a browser sends when a person opens an address
+OPEN_PAGE = {"accept": "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"}
+
+
+@pytest.mark.parametrize("path", ["/nope", "/nope/again", "/frontend/nope.html"])
+def test_unknown_address_shows_a_page_in_the_browser(client, path):
+    response = client.get(path, headers=OPEN_PAGE)
+
+    assert response.status_code == 404, "not 200, the page wasn't found"
+    assert response.headers["content-type"].startswith("text/html")
+    assert response.headers["cache-control"] == "no-cache"
+    assert "Page not found" in response.text
+
+
+# "text/css..." is what the browser sends when a page loads a CSS file
+@pytest.mark.parametrize("accept", ["*/*", "application/json", "text/css,*/*;q=0.1"])
+def test_unknown_address_is_json_for_everyone_else(client, accept):
+    response = client.get("/nope", headers={"accept": accept})
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Not Found"}
+
+
+def test_unknown_address_without_an_accept_header_is_json(client):
+    del client.headers["accept"]  # the test client sends one by default
+    response = client.get("/nope")
+
+    assert "accept" not in response.request.headers
+    assert response.status_code == 404
+    assert response.json() == {"detail": "Not Found"}
+
+
+def test_api_404_keeps_its_own_message(client, alice):
+    response = client.get("/workouts/999", headers=alice["headers"])
+
+    assert response.status_code == 404
+    assert response.json() == {"detail": "workout not found"}
+
+
+# The browser doesn't send the token when a person opens an address, so an API address
+# answers 401 even when they're logged in. It isn't a page, so they see "Page not found".
+def test_api_address_shows_the_page_in_the_browser(client):
+    response = client.get("/exercises", headers=OPEN_PAGE)
+
+    assert response.status_code == 404
+    assert "Page not found" in response.text
+
+
+def test_not_logged_in_is_still_401_for_our_javascript(client):
+    response = client.get("/exercises", headers={"accept": "*/*"})  # what fetch sends
+
+    assert response.status_code == 401, "api.js needs the 401 to send people to the login page"
+    assert response.json() == {"detail": "Not authenticated"}
+    assert response.headers["www-authenticate"] == "Bearer", "the handler should keep the error's headers"
+
+
+def test_other_errors_stay_json_in_the_browser(client, alice, bob):
+    response = client.get(f"/users/{bob['id']}", headers={**alice["headers"], **OPEN_PAGE})
+
+    assert response.status_code == 403
+    assert response.headers["content-type"] == "application/json"

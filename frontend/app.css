@@ -371,3 +371,22 @@ a:focus-visible {
   font-size: 36px;
   line-height: 1.1;
 }
+
+/* A page that only shows a short message, such as "Page not found" */
+.page-message {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 24px;
+}
+
+.page-message h1 {
+  margin-top: 48px; /* space under the logo */
+}
+
+.page-message p {
+  max-width: 480px;
+  margin: 0;
+  color: var(--muted);
+  line-height: 1.5;
+}

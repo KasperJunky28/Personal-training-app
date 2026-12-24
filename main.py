@@ -1,6 +1,7 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
+from fastapi.exception_handlers import http_exception_handler
+from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from database import Base, engine
@@ -28,6 +29,12 @@ class NoCacheStaticFiles(StaticFiles):
         return response
 
 app.mount("/frontend", NoCacheStaticFiles(directory="frontend"), name="frontend")
+
+@app.exception_handler(StarletteHTTPException)
+async def show_error(request, exc):
+    if exc.status_code in (404,401) and "text/html" in request.headers.get("accept",""):
+        return FileResponse("frontend/not-found.html", status_code=404, headers=NO_CACHE)
+    return await http_exception_handler(request, exc)
 
 # a temporary redirect (307): browsers don't remember it, so it can point to the dashboard later
 @app.get("/", include_in_schema=False)
