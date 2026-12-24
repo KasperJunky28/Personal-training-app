@@ -31,6 +31,7 @@ erDiagram
         int id PK
         int user_id FK
         string title
+        string weight_unit "kg or lbs, locked after the first session"
     }
 
     WORKOUT_DAYS {
@@ -59,6 +60,7 @@ erDiagram
         int user_id FK
         int workout_id FK "optional, null = workout was deleted"
         string workout_title "copied when the session starts"
+        string weight_unit "kg or lbs, copied when the session starts"
         datetime started_at "UTC"
         datetime finished_at "optional, null = in progress"
     }

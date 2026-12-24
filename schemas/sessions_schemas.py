@@ -4,6 +4,7 @@ from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict
 from schemas.exercises_schemas import ExerciseResponse
 from schemas.logged_sets_schemas import loggedSetResponse
 from schemas.planned_sets_schemas import plannedSetResponse
+from schemas.workouts_schemas import WeightUnit
 
 def mark_as_utc(value : datetime | None) -> datetime | None:
     # The database gives times back without a timezone, but they are saved in UTC.
@@ -19,6 +20,7 @@ class sessionResponse(BaseModel):
     user_id : int
     workout_id : int | None = None
     workout_title : str
+    weight_unit : WeightUnit
     started_at : UtcDatetime
     finished_at : UtcDatetime | None = None
 

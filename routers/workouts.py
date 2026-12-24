@@ -1,7 +1,7 @@
 from fastapi import APIRouter, HTTPException, status, Depends
-from schemas.workouts_schemas import workoutCreate, workoutResponse, workoutUpdate, workoutFullResponse
+from schemas.workouts_schemas import workoutCreate, workoutResponse, workoutUpdate, workoutFullResponse, workoutListItem
 from typing import Annotated
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import get_db
@@ -10,15 +10,31 @@ from auth import current_user
 
 router = APIRouter()
 
+async def has_sessions(workout_id : int, db : AsyncSession) -> bool:
+    # one session is enough to know, so there's no need to load them all
+    result = await db.execute(select(sessions_table.id).where(sessions_table.workout_id == workout_id).limit(1))
+    return result.first() is not None
+
 #gets:
-@router.get("/users/{user_id}/workouts", response_model=list[workoutResponse])
+@router.get("/users/{user_id}/workouts", response_model=list[workoutListItem])
 async def get_user_workouts(user_id : int, current_user : current_user, db : Annotated[AsyncSession, Depends(get_db)]):
 
     if user_id != current_user.id:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Not Authorized")
 
-    result = await db.execute(select(Workouts_table).where(Workouts_table.user_id == user_id))
-    workouts = result.scalars().all()
+    # each result is a pair: the workout, and how many exercises it has.
+    # An outer join also keeps the workouts that have no exercises (their count is 0).
+    result = await db.execute(
+        select(Workouts_table, func.count(exercises_in_workout_table.id))
+        .outerjoin(Workouts_table.exercises_in_workout)
+        .where(Workouts_table.user_id == user_id)
+        .group_by(Workouts_table.id)
+        .order_by(Workouts_table.id)
+    )
+    workouts = []
+    for workout, exercise_count in result.all():
+        workout.exercise_count = exercise_count  # not a column, only for the response
+        workouts.append(workout)
     return workouts
 
 
@@ -38,6 +54,7 @@ async def get_workout(workout_id : int, current_user : current_user, db : Annota
     if not workout:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="workout not found")
 
+    workout.weight_unit_locked = await has_sessions(workout_id, db)  # not a column, only for the response
     return workout
 
 
@@ -51,6 +68,7 @@ async def create_workout(user_id : int, workout : workoutCreate, current_user : 
     new_workout = Workouts_table(
         user_id = user_id,
         title = workout.title,
+        weight_unit = workout.weight_unit,
         days = [workout_days_table(weekday=day) for day in workout.days]
     )
 
@@ -72,6 +90,12 @@ async def update_workout_partial(workout_id : int, new_data : workoutUpdate, cur
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="workout not found")
 
     new_data = new_data.model_dump(exclude_none=True)
+
+    # the weights logged so far are in the old unit: 80 kg would turn into 80 lbs
+    new_unit = new_data.get("weight_unit", workout.weight_unit)
+    if new_unit != workout.weight_unit and await has_sessions(workout_id, db):
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="the weight unit can't be changed after the first session")
+
     # days are rows in their own table, so they can't be set like a normal field
     if "days" in new_data:
         workout.days = [workout_days_table(weekday=day) for day in new_data.pop("days")]

@@ -386,7 +386,7 @@ def test_workouts_of_another_user_are_forbidden(client, alice, bob):
 
 def test_workout_has_no_date(client, alice):
     workout = make_workout(client, alice)
-    assert set(workout) == {"id", "user_id", "title", "days"}
+    assert set(workout) == {"id", "user_id", "title", "days", "weight_unit"}
 
 
 @pytest.mark.parametrize("body", [{}, {"title": ""}])
@@ -717,11 +717,11 @@ START = datetime(2026, 12, 20, 18, 5)
 END = datetime(2026, 12, 20, 19, 10)
 
 
-def add_session(db, user_id, workout_id, title="Push 1", started_at=START, finished_at=None):
+def add_session(db, user_id, workout_id, title="Push 1", started_at=START, finished_at=None, weight_unit="kg"):
     async def add():
         async with db() as s:
             row = sessions_table(user_id=user_id, workout_id=workout_id, workout_title=title,
-                                 started_at=started_at, finished_at=finished_at)
+                                 started_at=started_at, finished_at=finished_at, weight_unit=weight_unit)
             s.add(row)
             await s.commit()
             return row.id
@@ -770,14 +770,14 @@ def test_session_without_workout_is_allowed(client, db, alice):
     assert read_rows(db, sessions_table, id=session_id)[0].workout_id is None
 
 
-@pytest.mark.parametrize("missing", ["title", "started_at"])
-def test_session_needs_title_and_start(client, db, alice, slot, missing):
+@pytest.mark.parametrize("missing", ["title", "started_at", "weight_unit"])
+def test_session_needs_title_start_and_unit(client, db, alice, slot, missing):
     with pytest.raises(IntegrityError):
         add_session(db, alice["id"], slot[0]["id"], **{missing: None})
 
 
 def test_session_response_marks_times_as_utc():
-    body = sessionResponse(id=1, user_id=1, workout_title="X", started_at=START).model_dump(mode="json")
+    body = sessionResponse(id=1, user_id=1, workout_title="X", weight_unit="kg", started_at=START).model_dump(mode="json")
     assert body["started_at"] in ("2026-12-20T18:05:00Z", "2026-12-20T18:05:00+00:00")
     assert body["finished_at"] is None
 
@@ -1437,7 +1437,7 @@ def test_sessions_are_listed_newest_first(client, alice, three_sessions):
     assert response.status_code == 200
     assert [s["id"] for s in response.json()] == three_sessions
     # the short form: no exercises
-    assert set(response.json()[0]) == {"id", "user_id", "workout_id", "workout_title", "started_at", "finished_at"}
+    assert set(response.json()[0]) == {"id", "user_id", "workout_id", "workout_title", "weight_unit", "started_at", "finished_at"}
 
 
 def test_sessions_list_includes_the_open_one(client, alice, bench):
@@ -1697,3 +1697,104 @@ def test_other_errors_stay_json_in_the_browser(client, alice, bob):
 
     assert response.status_code == 403
     assert response.headers["content-type"] == "application/json"
+
+
+# ---------------------------------------------------------------- weight unit and exercise count (step 5.1b)
+
+def make_lbs_workout(client, user, title="Push 1"):
+    response = client.post(f"/users/{user['id']}/workouts", json={"title": title, "weight_unit": "lbs"}, headers=user["headers"])
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def list_workouts(client, user):
+    response = client.get(f"/users/{user['id']}/workouts", headers=user["headers"])
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_weight_unit_is_saved_and_starts_as_kg(client, alice):
+    assert make_workout(client, alice)["weight_unit"] == "kg"
+    workout = make_lbs_workout(client, alice)
+    assert workout["weight_unit"] == "lbs"
+    assert client.get(f"/workouts/{workout['id']}", headers=alice["headers"]).json()["weight_unit"] == "lbs"
+    assert [w["weight_unit"] for w in list_workouts(client, alice)] == ["kg", "lbs"]
+
+
+@pytest.mark.parametrize("unit", ["lb", "KG", "", 5])
+def test_other_weight_units_are_refused(client, alice, unit):
+    response = client.post(f"/users/{alice['id']}/workouts", json={"title": "X", "weight_unit": unit}, headers=alice["headers"])
+    assert response.status_code == 422
+    workout = make_workout(client, alice)
+    assert client.patch(f"/workouts/{workout['id']}", json={"weight_unit": unit}, headers=alice["headers"]).status_code == 422
+
+
+def test_weight_unit_can_change_before_the_first_session(client, alice):
+    url = f"/workouts/{make_workout(client, alice)['id']}"
+    assert client.get(url, headers=alice["headers"]).json()["weight_unit_locked"] is False
+
+    response = client.patch(url, json={"weight_unit": "lbs"}, headers=alice["headers"])
+    assert response.status_code == 200
+    assert response.json()["weight_unit"] == "lbs"
+
+
+@pytest.mark.parametrize("finished", [False, True])
+def test_weight_unit_is_locked_after_a_session(client, alice, finished):
+    workout = make_workout(client, alice)
+    url = f"/workouts/{workout['id']}"
+    session_id = start(client, alice, workout).json()["id"]
+    if finished:
+        finish(client, alice, session_id)
+
+    assert client.get(url, headers=alice["headers"]).json()["weight_unit_locked"] is True
+    # nothing is saved, not even the title sent with it
+    response = client.patch(url, json={"title": "New", "weight_unit": "lbs"}, headers=alice["headers"])
+    assert response.status_code == 409
+    assert response.json() == {"detail": "the weight unit can't be changed after the first session"}
+    now = client.get(url, headers=alice["headers"]).json()
+    assert (now["title"], now["weight_unit"]) == (workout["title"], "kg")
+
+    # the rest of the workout can still change, also when the page sends the same unit along
+    response = client.patch(url, json={"title": "New", "weight_unit": "kg"}, headers=alice["headers"])
+    assert response.status_code == 200
+    assert response.json()["title"] == "New"
+
+
+def test_weight_unit_is_free_again_when_the_only_session_is_discarded(client, alice):
+    workout = make_workout(client, alice)
+    session_id = start(client, alice, workout).json()["id"]
+    assert client.delete(f"/sessions/{session_id}", headers=alice["headers"]).status_code == 204
+    assert client.patch(f"/workouts/{workout['id']}", json={"weight_unit": "lbs"}, headers=alice["headers"]).status_code == 200
+
+
+def test_session_of_another_workout_doesnt_lock_the_unit(client, alice):
+    start(client, alice, make_workout(client, alice, "Pull 2"))
+    workout = make_workout(client, alice)
+    assert client.patch(f"/workouts/{workout['id']}", json={"weight_unit": "lbs"}, headers=alice["headers"]).status_code == 200
+
+
+def test_session_keeps_the_unit_after_the_workout_is_deleted(client, alice):
+    workout = make_lbs_workout(client, alice)
+    session = start(client, alice, workout).json()
+    assert session["weight_unit"] == "lbs"
+    finish(client, alice, session["id"])
+
+    assert client.delete(f"/workouts/{workout['id']}", headers=alice["headers"]).status_code == 204
+    kept = client.get(f"/sessions/{session['id']}", headers=alice["headers"]).json()
+    assert (kept["workout_id"], kept["weight_unit"]) == (None, "lbs")
+
+
+def test_list_of_workouts_counts_the_exercises(client, alice, bob, public_exercise):
+    empty = make_workout(client, alice, "Empty", days=[1, 4])
+    full = make_workout(client, alice, "Full")
+    # the same exercise twice counts twice, and its sets don't change the count
+    first = add_to_workout(client, alice, full, public_exercise, placement=1)
+    add_to_workout(client, alice, full, public_exercise, placement=2)
+    make_set(client, alice, first, set_number=1)
+    make_set(client, alice, first, set_number=2)
+    add_to_workout(client, bob, make_workout(client, bob), public_exercise)
+
+    assert [(w["id"], w["days"], w["exercise_count"]) for w in list_workouts(client, alice)] == [
+        (empty["id"], [1, 4], 0),
+        (full["id"], [], 2),
+    ]
