@@ -1,7 +1,8 @@
 from contextlib import asynccontextmanager
 from fastapi import FastAPI
-from fastapi.exception_handlers import http_exception_handler, request_validation_exception_handler
-from fastapi.responses import FileResponse
+from fastapi.exception_handlers import http_exception_handler
+from starlette.exceptions import HTTPException as StarletteHTTPException
+from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from database import Base, engine
 from routers import users, workouts, planned_sets, exercises, exercises_in_workout, sessions, logged_sets
@@ -29,6 +30,17 @@ class NoCacheStaticFiles(StaticFiles):
 
 app.mount("/frontend", NoCacheStaticFiles(directory="frontend"), name="frontend")
 
+@app.exception_handler(StarletteHTTPException)
+async def show_error(request, exc):
+    if exc.status_code in (404,401) and "text/html" in request.headers.get("accept",""):
+        return FileResponse("frontend/not-found.html", status_code=404, headers=NO_CACHE)
+    return await http_exception_handler(request, exc)
+
+# a temporary redirect (307): browsers don't remember it, so it can point to the dashboard later
+@app.get("/", include_in_schema=False)
+async def home_page():
+    return RedirectResponse("/workouts")
+
 @app.get("/login", include_in_schema=False)
 async def login_page():
     return FileResponse("frontend/login.html", headers=NO_CACHE)
@@ -36,6 +48,10 @@ async def login_page():
 @app.get("/signup", include_in_schema=False)
 async def signup_page():
     return FileResponse("frontend/signup.html", headers=NO_CACHE)
+
+@app.get("/workouts", include_in_schema=False)
+async def workouts_page():
+    return FileResponse("frontend/workouts.html", headers=NO_CACHE)
 
 app.include_router(users.router, prefix="/users", tags=["users"])
 app.include_router(exercises.router, prefix="/exercises", tags=["exercises"])

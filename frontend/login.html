@@ -8,8 +8,9 @@
       rel="stylesheet"
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;700&display=swap"
     />
+    <link rel="stylesheet" href="/frontend/app.css" />
     <link rel="stylesheet" href="/frontend/auth.css" />
-    <script src="/frontend/login.js" defer></script>
+    <script src="/frontend/login.js" type="module"></script>
   </head>
   <body>
     <main class="panel">
@@ -80,7 +81,7 @@
             <span class="field-error" id="password-error" hidden></span>
           </div>
 
-          <button class="submit" type="submit">Log in</button>
+          <button class="button submit" type="submit">Log in</button>
         </form>
 
         <div class="switch-page">

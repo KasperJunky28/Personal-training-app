@@ -1,5 +1,11 @@
 // Sign-up page: check the fields, create the user through the API, then log them in.
 
+import { HOME_PAGE, getToken, saveToken } from "./api.js";
+
+if (getToken()) {
+  window.location.replace(HOME_PAGE); // already logged in
+}
+
 const form = document.getElementById("signup-form");
 const passwordInput = document.getElementById("password");
 const passwordHint = document.getElementById("password-hint");
@@ -7,8 +13,6 @@ const formError = document.getElementById("form-error");
 const togglePasswordButton = document.getElementById("toggle-password");
 const submitButton = form.querySelector(".submit");
 
-// Where to go after signing up. The home page doesn't exist yet: change this once it does.
-const PAGE_AFTER_LOGIN = "/";
 const MIN_PASSWORD_LENGTH = 8; // same as UserCreate in schemas/users_schemas.py
 
 // Every field, keyed by the name the API uses for it
@@ -114,15 +118,21 @@ function setLoading(isLoading) {
   submitButton.textContent = isLoading ? "Creating account…" : "Create account";
 }
 
+// Returns true if it worked. If not, the user can still log in themself on the login page.
 async function logIn(email, password) {
-  const response = await fetch("/users/token", {
-    method: "POST",
-    body: new URLSearchParams({ username: email, password }),
-  });
+  let response;
+  try {
+    response = await fetch("/users/token", {
+      method: "POST",
+      body: new URLSearchParams({ username: email, password }),
+    });
+  } catch {
+    return false;
+  }
   if (!response.ok) return false;
 
   const data = await response.json();
-  localStorage.setItem("access_token", data.access_token);
+  saveToken(data.access_token);
   return true;
 }
 
@@ -144,33 +154,44 @@ form.addEventListener("submit", async (event) => {
 
   setLoading(true);
 
+  let response;
   try {
     // Unlike login, this endpoint takes JSON
-    const response = await fetch("/users", {
+    response = await fetch("/users", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(user),
     });
-
-    if (response.status === 201) {
-      // The account exists now: log in with the same details so the user doesn't have to
-      const loggedIn = await logIn(user.email, user.password);
-      window.location.assign(loggedIn ? PAGE_AFTER_LOGIN : "/login");
-      return; // the button stays disabled while the next page loads
-    }
-
-    if (response.status === 400) {
-      // create_user answers 400 when the email is already taken
-      showFieldError("email", "An account with this email already exists. Log in instead.");
-      fields.email.input.focus();
-    } else if (response.status === 422 && showServerFieldErrors((await response.json()).detail)) {
-      form.querySelector('[aria-invalid="true"]').focus();
-    } else {
-      showFormError("Something went wrong. Please try again.");
-    }
   } catch {
     // fetch only throws when there's no answer at all, e.g. the server is down
-    showFormError("Can't reach the server. Check your connection and try again.");
+    showFormError(
+      "Can't reach the server. Check your connection and try again.",
+    );
+    setLoading(false);
+    return;
+  }
+
+  if (response.status === 201) {
+    // The account exists now: log in with the same details so the user doesn't have to
+    const loggedIn = await logIn(user.email, user.password);
+    window.location.assign(loggedIn ? HOME_PAGE : "/login");
+    return; // the button stays disabled while the next page loads
+  }
+
+  if (response.status === 400) {
+    // create_user answers 400 when the email is already taken
+    showFieldError(
+      "email",
+      "An account with this email already exists. Log in instead.",
+    );
+    fields.email.input.focus();
+  } else if (
+    response.status === 422 &&
+    showServerFieldErrors((await response.json()).detail)
+  ) {
+    form.querySelector('[aria-invalid="true"]').focus();
+  } else {
+    showFormError("Something went wrong. Please try again.");
   }
 
   setLoading(false);
