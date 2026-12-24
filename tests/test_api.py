@@ -24,6 +24,7 @@ from models import logged_sets_table, sessions_table, workout_days_table
 from progress import GOAL_REACHED_MESSAGE
 from schemas.logged_sets_schemas import loggedSetCreate
 from schemas.sessions_schemas import sessionResponse
+from starter_exercises import STARTER_EXERCISES, add_starter_exercises
 
 
 # ---------------------------------------------------------------- helpers
@@ -317,6 +318,54 @@ def test_delete_exercise_of_another_user_or_public_is_refused(client, alice, bob
     assert client.delete(f"/exercises/{theirs['id']}", headers=alice["headers"]).status_code == 404
     assert client.delete(f"/exercises/{public_exercise['id']}", headers=alice["headers"]).status_code == 403
     assert client.get(f"/exercises/{theirs['id']}", headers=bob["headers"]).status_code == 200
+
+
+# ---------------------------------------------------------------- starter exercises (step 5.1a)
+
+@pytest.fixture
+def add_starters(db):
+    """Do what the server does when it starts."""
+    def add():
+        async def run():
+            async with db() as session:
+                await add_starter_exercises(session)
+        asyncio.run(run())
+    return add
+
+
+def test_there_are_50_starter_exercises_with_different_titles():
+    titles = [title for titles in STARTER_EXERCISES.values() for title in titles]
+    assert len(titles) == 50
+    assert len({title.lower() for title in titles}) == 50
+
+
+def test_starter_exercises_are_public_and_have_their_body_part(client, alice, add_starters):
+    add_starters()
+    exercises = client.get("/exercises", headers=alice["headers"]).json()
+
+    assert len(exercises) == 50
+    assert all(exercise["user_id"] is None for exercise in exercises)
+    body_parts = {exercise["title"]: exercise["body_part"] for exercise in exercises}
+    assert body_parts == {title: body_part for body_part, titles in STARTER_EXERCISES.items() for title in titles}
+
+
+def test_starting_the_server_again_adds_no_copies(client, alice, public_exercise, add_starters):
+    # public_exercise is a "Squat" that was there first: it stays as it is and isn't added again
+    add_starters()
+    add_starters()
+    exercises = client.get("/exercises", headers=alice["headers"]).json()
+
+    assert len(exercises) == 50
+    assert [exercise for exercise in exercises if exercise["title"] == "Squat"] == [{**public_exercise, "user_id": None}]
+
+
+def test_body_part_of_a_starter_exercise_cant_be_changed(client, alice, add_starters):
+    add_starters()
+    exercise = client.get("/exercises", headers=alice["headers"]).json()[0]
+    url = f"/exercises/{exercise['id']}"
+
+    assert client.patch(url, json={"body_part": "Core"}, headers=alice["headers"]).status_code == 403
+    assert client.get(url, headers=alice["headers"]).json() == exercise
 
 
 # ---------------------------------------------------------------- workouts

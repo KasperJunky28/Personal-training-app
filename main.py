@@ -4,14 +4,17 @@ from fastapi.exception_handlers import http_exception_handler
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from fastapi.responses import FileResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
-from database import Base, engine
+from database import AsyncSessionLocal, Base, engine
 from routers import users, workouts, planned_sets, exercises, exercises_in_workout, sessions, logged_sets
+from starter_exercises import add_starter_exercises
 
 @asynccontextmanager
 async def lifespan(_app:FastAPI):
     #startapp
     async with engine.begin() as conn:
         await conn.run_sync(Base.metadata.create_all)
+    async with AsyncSessionLocal() as db:
+        await add_starter_exercises(db)
     yield
     #shutdown
     await engine.dispose()
