@@ -1627,6 +1627,8 @@ def test_workouts_page_is_served(client):
     ("auth.css", "text/css"),
     ("api.js", "text/javascript"),  # the browser refuses to import a file of another type
     ("topbar.js", "text/javascript"),
+    ("workouts.css", "text/css"),
+    ("workouts.js", "text/javascript"),
 ])
 def test_shared_frontend_file_is_served(client, name, content_type):
     response = client.get(f"/frontend/{name}")

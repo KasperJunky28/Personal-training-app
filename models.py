@@ -23,16 +23,13 @@ class Workouts_table(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(100), nullable=False)
-    # what the weights in this workout are written in: "kg" or "lbs"
     weight_unit: Mapped[str] = mapped_column(String(3), nullable=False)
 
     user: Mapped["Users_table"] = relationship(back_populates="workouts")
-    # The days of the week this workout is assigned to (can be empty)
     days: Mapped[list["workout_days_table"]] = relationship(
         back_populates="workout",
         cascade="all, delete-orphan",
         order_by="workout_days_table.weekday",
-        # load the days together with the workout (every workout response includes them)
         lazy="selectin",
     )
     exercises_in_workout: Mapped[list["exercises_in_workout_table"]] = relationship(
@@ -40,14 +37,11 @@ class Workouts_table(Base):
         cascade="all, delete-orphan",
         order_by="exercises_in_workout_table.placement_in_workout",
     )
-    # no delete cascade: deleting the workout keeps its sessions and empties their workout_id
     sessions: Mapped[list["sessions_table"]] = relationship(back_populates="workout")
 
 class workout_days_table(Base):
-    """One row per day a workout is assigned to: Push 1 on Sunday and Thursday = two rows."""
     __tablename__ = "workout_days"
     __table_args__ = (
-        # 0 = Sunday ... 6 = Saturday (the same numbers as JavaScript's Date.getDay())
         CheckConstraint("weekday BETWEEN 0 AND 6", name="weekday_0_to_6"),
     )
 

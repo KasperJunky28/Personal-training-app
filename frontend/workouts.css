@@ -1,0 +1,124 @@
+/* Only for the My workouts page. app.css is loaded before it. */
+
+.page-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  min-height: 54px; /* the button's height, so nothing moves when the button is hidden */
+  margin-bottom: 32px;
+}
+
+/* The empty state has its own big button, so the one at the top isn't needed */
+.page:has(#empty:not([hidden])) #new-workout {
+  display: none;
+}
+
+.loading {
+  margin: 0;
+  color: var(--muted);
+}
+
+/* ---------- No workouts yet ---------- */
+
+.empty {
+  padding: 56px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  text-align: center;
+}
+
+.empty h2 {
+  margin: 0;
+  font-size: 24px;
+}
+
+.empty p {
+  max-width: 400px;
+  margin: 12px 0 28px;
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+/* ---------- The list ---------- */
+
+.workout-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line);
+}
+
+.workout {
+  padding: 24px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 32px;
+  border-bottom: 1px solid var(--line);
+}
+
+.workout-info {
+  min-width: 0; /* lets a long title wrap instead of pushing the buttons out */
+}
+
+.workout-title {
+  margin: 0;
+  font-size: 21px;
+  line-height: 1.3;
+  overflow-wrap: anywhere;
+}
+
+.workout-details {
+  margin: 6px 0 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 20px;
+  color: var(--muted);
+}
+
+.workout-days {
+  color: var(--blue);
+  font-weight: 500;
+}
+
+.workout-actions {
+  flex-shrink: 0;
+  display: flex;
+  gap: 8px;
+}
+
+/* A button with no box, for the less important actions */
+.button-quiet {
+  display: inline-flex;
+  align-items: center;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--ink);
+  font-weight: 500;
+  text-decoration: none;
+}
+
+.button-quiet:hover {
+  background: var(--blue-pale);
+}
+
+.workout-delete {
+  color: var(--error);
+}
+
+.workout-delete:hover {
+  background: #fbe9e7;
+}
+
+/* On a narrow screen the buttons move under the title */
+@media (max-width: 620px) {
+  .workout {
+    flex-direction: column;
+    align-items: flex-start;
+  }
+}

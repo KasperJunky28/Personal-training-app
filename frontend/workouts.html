@@ -9,17 +9,52 @@
       href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;700&display=swap"
     />
     <link rel="stylesheet" href="/frontend/app.css" />
+    <link rel="stylesheet" href="/frontend/workouts.css" />
     <!-- type="module" is what allows "import" inside the file -->
     <script src="/frontend/topbar.js" type="module"></script>
+    <script src="/frontend/workouts.js" type="module"></script>
   </head>
   <body>
     <!-- topbar.js puts the logo, links and menu in here -->
     <header class="topbar" id="topbar"></header>
 
     <main class="page">
-      <h1>My workouts</h1>
-      <!-- The list is built in Phase 5 -->
-      <p>Your workouts will appear here.</p>
+      <div class="page-heading">
+        <h1>My workouts</h1>
+        <a class="button" id="new-workout" href="/workouts/new">New workout</a>
+      </div>
+
+      <!-- Only one of these four shows at a time. workouts.js chooses which, with "hidden". -->
+      <p class="loading" id="loading">Loading your workouts…</p>
+
+      <p class="alert" id="page-error" role="alert" hidden></p>
+
+      <div class="empty" id="empty" hidden>
+        <h2>You have no workouts yet</h2>
+        <p>A workout is a list of exercises you repeat, like "Push 1" every Sunday.</p>
+        <a class="button" href="/workouts/new">Create your first workout</a>
+      </div>
+
+      <ul class="workout-list" id="workout-list" hidden></ul>
     </main>
+
+    <!-- One row of the list. The browser doesn't show a <template>:
+         workouts.js makes a copy of it for each workout and fills it in. -->
+    <template id="workout-template">
+      <li class="workout">
+        <div class="workout-info">
+          <h2 class="workout-title"></h2>
+          <p class="workout-details">
+            <span class="workout-days"></span>
+            <span class="workout-count"></span>
+          </p>
+        </div>
+        <div class="workout-actions">
+          <button class="button-outline button-small workout-start" type="button">Start</button>
+          <a class="button-quiet button-small workout-edit">Edit</a>
+          <button class="button-quiet button-small workout-delete" type="button">Delete</button>
+        </div>
+      </li>
+    </template>
   </body>
 </html>
