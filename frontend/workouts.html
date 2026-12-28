@@ -38,6 +38,18 @@
       <ul class="workout-list" id="workout-list" hidden></ul>
     </main>
 
+    <!-- The browser doesn't show a <dialog> until workouts.js opens it.
+         It's one window for all the workouts, so its title is filled in each time. -->
+    <dialog class="dialog" id="delete-dialog" aria-labelledby="delete-title">
+      <h2 id="delete-title"></h2>
+      <p>Your past sessions are kept.</p>
+      <p class="alert" id="delete-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button class="button-outline" id="delete-cancel" type="button">Cancel</button>
+        <button class="button button-danger" id="delete-confirm" type="button">Delete</button>
+      </div>
+    </dialog>
+
     <!-- One row of the list. The browser doesn't show a <template>:
          workouts.js makes a copy of it for each workout and fills it in. -->
     <template id="workout-template">

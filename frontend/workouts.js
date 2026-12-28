@@ -1,4 +1,4 @@
-import { get } from "./api.js";
+import { get, del } from "./api.js";
 
 const WEEK_DAYS = [
   "Sunday",
@@ -15,6 +15,13 @@ const pageError = document.getElementById("page-error");
 const empty = document.getElementById("empty");
 const workoutList = document.getElementById("workout-list");
 const workoutTemplate = document.getElementById("workout-template");
+const deleteDialog = document.getElementById("delete-dialog");
+const deleteConfirm = document.getElementById("delete-confirm");
+const deleteCancel = document.getElementById("delete-cancel");
+const deleteError = document.getElementById("delete-error");
+
+let workoutToDelete;
+let rowToDelete;
 
 const loadWorkouts = async function () {
   let user;
@@ -47,6 +54,8 @@ const addRow = function (workout) {
   const workoutDays = row.querySelector(".workout-days");
   const workoutCount = row.querySelector(".workout-count");
   const workoutEdit = row.querySelector(".workout-edit");
+  const workoutDelete = row.querySelector(".workout-delete");
+  const deleteTitle = document.getElementById("delete-title");
 
   workoutTitle.textContent = workout.title;
   workoutDays.textContent = daysToText(workout.days);
@@ -54,7 +63,16 @@ const addRow = function (workout) {
   workoutCount.textContent = `${workout.exercise_count} ${countExercises(workout.exercise_count)}`;
   workoutEdit.href = `/workouts/${workout.id}/edit`;
 
+  const rowElement = row.querySelector(".workout");
   workoutList.append(row);
+
+  workoutDelete.addEventListener("click", () => {
+    deleteTitle.textContent = `Delete ${workout.title}?`;
+    deleteError.hidden = true;
+    deleteDialog.showModal();
+    workoutToDelete = workout;
+    rowToDelete = rowElement;
+  });
 };
 
 const daysToText = function (days) {
@@ -91,3 +109,26 @@ const firstDay = function (workout) {
 };
 
 loadWorkouts();
+
+deleteConfirm.addEventListener("click", async () => {
+  deleteError.hidden = true;
+  const row = rowToDelete;
+  try {
+    await del(`/workouts/${workoutToDelete.id}`);
+  } catch (err) {
+    deleteError.textContent = err.message;
+    deleteError.hidden = false;
+    return;
+  }
+  row.remove();
+  deleteDialog.close();
+
+  if (workoutList.children.length === 0) {
+    workoutList.hidden = true;
+    empty.hidden = false;
+  }
+});
+
+deleteCancel.addEventListener("click", () => {
+  deleteDialog.close();
+});

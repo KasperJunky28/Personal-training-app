@@ -126,6 +126,19 @@ a:focus-visible {
   background: var(--blue-pale);
 }
 
+/* For a button that deletes something. Use it together with .button. */
+.button-danger {
+  background: var(--error);
+}
+
+.button-danger:hover {
+  background: #8c1d16;
+}
+
+.button-danger:disabled {
+  background: #d98a85;
+}
+
 /* ---------- Forms ---------- */
 
 .form {
@@ -355,6 +368,41 @@ a:focus-visible {
   .menu-name {
     max-width: min(140px, 100vw - 270px); /* what's left beside the logo and the button */
   }
+}
+
+/* ---------- Dialog ---------- */
+
+/* A small window over the page, that asks something before going on */
+.dialog {
+  width: min(440px, 100vw - 40px);
+  padding: 28px;
+  border: 0;
+  border-radius: var(--radius);
+  color: var(--ink);
+}
+
+/* What covers the page behind it */
+.dialog::backdrop {
+  background: rgb(20 20 26 / 50%);
+}
+
+.dialog h2 {
+  margin: 0;
+  font-size: 24px;
+  line-height: 1.25;
+  overflow-wrap: anywhere; /* a long workout name wraps */
+}
+
+.dialog p {
+  margin: 12px 0 0;
+  line-height: 1.5;
+}
+
+.dialog-actions {
+  margin-top: 28px;
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
 }
 
 /* ---------- Page ---------- */
