@@ -18,18 +18,18 @@ class Users_table(Base):
 
 class Workouts_table(Base):
     __tablename__ = "workouts"
+    __table_args__ = (CheckConstraint("weight_unit IN ('kg', 'lbs')", name="workout_weight_unit"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(100), nullable=False)
+    weight_unit: Mapped[str] = mapped_column(String(3), nullable=False)
 
     user: Mapped["Users_table"] = relationship(back_populates="workouts")
-    # The days of the week this workout is assigned to (can be empty)
     days: Mapped[list["workout_days_table"]] = relationship(
         back_populates="workout",
         cascade="all, delete-orphan",
         order_by="workout_days_table.weekday",
-        # load the days together with the workout (every workout response includes them)
         lazy="selectin",
     )
     exercises_in_workout: Mapped[list["exercises_in_workout_table"]] = relationship(
@@ -37,14 +37,11 @@ class Workouts_table(Base):
         cascade="all, delete-orphan",
         order_by="exercises_in_workout_table.placement_in_workout",
     )
-    # no delete cascade: deleting the workout keeps its sessions and empties their workout_id
     sessions: Mapped[list["sessions_table"]] = relationship(back_populates="workout")
 
 class workout_days_table(Base):
-    """One row per day a workout is assigned to: Push 1 on Sunday and Thursday = two rows."""
     __tablename__ = "workout_days"
     __table_args__ = (
-        # 0 = Sunday ... 6 = Saturday (the same numbers as JavaScript's Date.getDay())
         CheckConstraint("weekday BETWEEN 0 AND 6", name="weekday_0_to_6"),
     )
 
@@ -104,6 +101,7 @@ class planned_sets_table(Base):
 class sessions_table(Base):
     """One time a user did a workout: Push 1, on 20 Dec, from 18:05 to 19:10."""
     __tablename__ = "sessions"
+    __table_args__ = (CheckConstraint("weight_unit IN ('kg', 'lbs')", name="session_weight_unit"),)
 
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id"), nullable=False, index=True)
@@ -111,6 +109,8 @@ class sessions_table(Base):
     workout_id: Mapped[int | None] = mapped_column(ForeignKey("workouts.id"), nullable=True, index=True)
     # a copy of the workout's title when the session started, so the history keeps a name
     workout_title: Mapped[str] = mapped_column(String(100), nullable=False)
+    # a copy of the workout's weight unit, so the history can still be read if the workout is deleted
+    weight_unit: Mapped[str] = mapped_column(String(3), nullable=False)
     # times are saved in UTC
     started_at: Mapped[datetime] = mapped_column(DateTime, nullable=False)
     # empty = the session is still in progress

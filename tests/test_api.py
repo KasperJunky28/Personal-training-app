@@ -20,10 +20,11 @@ from sqlalchemy.exc import IntegrityError
 from auth import create_access_token
 from config import settings
 from main import app
-from models import logged_sets_table, sessions_table, workout_days_table
+from models import logged_sets_table, planned_sets_table, sessions_table, workout_days_table
 from progress import GOAL_REACHED_MESSAGE
 from schemas.logged_sets_schemas import loggedSetCreate
 from schemas.sessions_schemas import sessionResponse
+from starter_exercises import STARTER_EXERCISES, add_starter_exercises
 
 
 # ---------------------------------------------------------------- helpers
@@ -319,6 +320,54 @@ def test_delete_exercise_of_another_user_or_public_is_refused(client, alice, bob
     assert client.get(f"/exercises/{theirs['id']}", headers=bob["headers"]).status_code == 200
 
 
+# ---------------------------------------------------------------- starter exercises (step 5.1a)
+
+@pytest.fixture
+def add_starters(db):
+    """Do what the server does when it starts."""
+    def add():
+        async def run():
+            async with db() as session:
+                await add_starter_exercises(session)
+        asyncio.run(run())
+    return add
+
+
+def test_there_are_50_starter_exercises_with_different_titles():
+    titles = [title for titles in STARTER_EXERCISES.values() for title in titles]
+    assert len(titles) == 50
+    assert len({title.lower() for title in titles}) == 50
+
+
+def test_starter_exercises_are_public_and_have_their_body_part(client, alice, add_starters):
+    add_starters()
+    exercises = client.get("/exercises", headers=alice["headers"]).json()
+
+    assert len(exercises) == 50
+    assert all(exercise["user_id"] is None for exercise in exercises)
+    body_parts = {exercise["title"]: exercise["body_part"] for exercise in exercises}
+    assert body_parts == {title: body_part for body_part, titles in STARTER_EXERCISES.items() for title in titles}
+
+
+def test_starting_the_server_again_adds_no_copies(client, alice, public_exercise, add_starters):
+    # public_exercise is a "Squat" that was there first: it stays as it is and isn't added again
+    add_starters()
+    add_starters()
+    exercises = client.get("/exercises", headers=alice["headers"]).json()
+
+    assert len(exercises) == 50
+    assert [exercise for exercise in exercises if exercise["title"] == "Squat"] == [{**public_exercise, "user_id": None}]
+
+
+def test_body_part_of_a_starter_exercise_cant_be_changed(client, alice, add_starters):
+    add_starters()
+    exercise = client.get("/exercises", headers=alice["headers"]).json()[0]
+    url = f"/exercises/{exercise['id']}"
+
+    assert client.patch(url, json={"body_part": "Core"}, headers=alice["headers"]).status_code == 403
+    assert client.get(url, headers=alice["headers"]).json() == exercise
+
+
 # ---------------------------------------------------------------- workouts
 
 def test_create_and_list_own_workouts(client, alice):
@@ -337,7 +386,7 @@ def test_workouts_of_another_user_are_forbidden(client, alice, bob):
 
 def test_workout_has_no_date(client, alice):
     workout = make_workout(client, alice)
-    assert set(workout) == {"id", "user_id", "title", "days"}
+    assert set(workout) == {"id", "user_id", "title", "days", "weight_unit", "exercises", "weight_unit_locked"}
 
 
 @pytest.mark.parametrize("body", [{}, {"title": ""}])
@@ -668,11 +717,11 @@ START = datetime(2026, 12, 20, 18, 5)
 END = datetime(2026, 12, 20, 19, 10)
 
 
-def add_session(db, user_id, workout_id, title="Push 1", started_at=START, finished_at=None):
+def add_session(db, user_id, workout_id, title="Push 1", started_at=START, finished_at=None, weight_unit="kg"):
     async def add():
         async with db() as s:
             row = sessions_table(user_id=user_id, workout_id=workout_id, workout_title=title,
-                                 started_at=started_at, finished_at=finished_at)
+                                 started_at=started_at, finished_at=finished_at, weight_unit=weight_unit)
             s.add(row)
             await s.commit()
             return row.id
@@ -721,14 +770,14 @@ def test_session_without_workout_is_allowed(client, db, alice):
     assert read_rows(db, sessions_table, id=session_id)[0].workout_id is None
 
 
-@pytest.mark.parametrize("missing", ["title", "started_at"])
-def test_session_needs_title_and_start(client, db, alice, slot, missing):
+@pytest.mark.parametrize("missing", ["title", "started_at", "weight_unit"])
+def test_session_needs_title_start_and_unit(client, db, alice, slot, missing):
     with pytest.raises(IntegrityError):
         add_session(db, alice["id"], slot[0]["id"], **{missing: None})
 
 
 def test_session_response_marks_times_as_utc():
-    body = sessionResponse(id=1, user_id=1, workout_title="X", started_at=START).model_dump(mode="json")
+    body = sessionResponse(id=1, user_id=1, workout_title="X", weight_unit="kg", started_at=START).model_dump(mode="json")
     assert body["started_at"] in ("2026-12-20T18:05:00Z", "2026-12-20T18:05:00+00:00")
     assert body["finished_at"] is None
 
@@ -1388,7 +1437,7 @@ def test_sessions_are_listed_newest_first(client, alice, three_sessions):
     assert response.status_code == 200
     assert [s["id"] for s in response.json()] == three_sessions
     # the short form: no exercises
-    assert set(response.json()[0]) == {"id", "user_id", "workout_id", "workout_title", "started_at", "finished_at"}
+    assert set(response.json()[0]) == {"id", "user_id", "workout_id", "workout_title", "weight_unit", "started_at", "finished_at"}
 
 
 def test_sessions_list_includes_the_open_one(client, alice, bench):
@@ -1578,6 +1627,8 @@ def test_workouts_page_is_served(client):
     ("auth.css", "text/css"),
     ("api.js", "text/javascript"),  # the browser refuses to import a file of another type
     ("topbar.js", "text/javascript"),
+    ("workouts.css", "text/css"),
+    ("workouts.js", "text/javascript"),
 ])
 def test_shared_frontend_file_is_served(client, name, content_type):
     response = client.get(f"/frontend/{name}")
@@ -1648,3 +1699,302 @@ def test_other_errors_stay_json_in_the_browser(client, alice, bob):
 
     assert response.status_code == 403
     assert response.headers["content-type"] == "application/json"
+
+
+# ---------------------------------------------------------------- weight unit and exercise count (step 5.1b)
+
+def make_lbs_workout(client, user, title="Push 1"):
+    response = client.post(f"/users/{user['id']}/workouts", json={"title": title, "weight_unit": "lbs"}, headers=user["headers"])
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def list_workouts(client, user):
+    response = client.get(f"/users/{user['id']}/workouts", headers=user["headers"])
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def test_weight_unit_is_saved_and_starts_as_kg(client, alice):
+    assert make_workout(client, alice)["weight_unit"] == "kg"
+    workout = make_lbs_workout(client, alice)
+    assert workout["weight_unit"] == "lbs"
+    assert client.get(f"/workouts/{workout['id']}", headers=alice["headers"]).json()["weight_unit"] == "lbs"
+    assert [w["weight_unit"] for w in list_workouts(client, alice)] == ["kg", "lbs"]
+
+
+@pytest.mark.parametrize("unit", ["lb", "KG", "", 5])
+def test_other_weight_units_are_refused(client, alice, unit):
+    response = client.post(f"/users/{alice['id']}/workouts", json={"title": "X", "weight_unit": unit}, headers=alice["headers"])
+    assert response.status_code == 422
+    workout = make_workout(client, alice)
+    assert client.patch(f"/workouts/{workout['id']}", json={"weight_unit": unit}, headers=alice["headers"]).status_code == 422
+
+
+def test_weight_unit_can_change_before_the_first_session(client, alice):
+    url = f"/workouts/{make_workout(client, alice)['id']}"
+    assert client.get(url, headers=alice["headers"]).json()["weight_unit_locked"] is False
+
+    response = client.patch(url, json={"weight_unit": "lbs"}, headers=alice["headers"])
+    assert response.status_code == 200
+    assert response.json()["weight_unit"] == "lbs"
+
+
+@pytest.mark.parametrize("finished", [False, True])
+def test_weight_unit_is_locked_after_a_session(client, alice, finished):
+    workout = make_workout(client, alice)
+    url = f"/workouts/{workout['id']}"
+    session_id = start(client, alice, workout).json()["id"]
+    if finished:
+        finish(client, alice, session_id)
+
+    assert client.get(url, headers=alice["headers"]).json()["weight_unit_locked"] is True
+    # nothing is saved, not even the title sent with it
+    response = client.patch(url, json={"title": "New", "weight_unit": "lbs"}, headers=alice["headers"])
+    assert response.status_code == 409
+    assert response.json() == {"detail": "the weight unit can't be changed after the first session"}
+    now = client.get(url, headers=alice["headers"]).json()
+    assert (now["title"], now["weight_unit"]) == (workout["title"], "kg")
+
+    # the rest of the workout can still change, also when the page sends the same unit along
+    response = client.patch(url, json={"title": "New", "weight_unit": "kg"}, headers=alice["headers"])
+    assert response.status_code == 200
+    assert response.json()["title"] == "New"
+
+
+def test_weight_unit_is_free_again_when_the_only_session_is_discarded(client, alice):
+    workout = make_workout(client, alice)
+    session_id = start(client, alice, workout).json()["id"]
+    assert client.delete(f"/sessions/{session_id}", headers=alice["headers"]).status_code == 204
+    assert client.patch(f"/workouts/{workout['id']}", json={"weight_unit": "lbs"}, headers=alice["headers"]).status_code == 200
+
+
+def test_session_of_another_workout_doesnt_lock_the_unit(client, alice):
+    start(client, alice, make_workout(client, alice, "Pull 2"))
+    workout = make_workout(client, alice)
+    assert client.patch(f"/workouts/{workout['id']}", json={"weight_unit": "lbs"}, headers=alice["headers"]).status_code == 200
+
+
+def test_session_keeps_the_unit_after_the_workout_is_deleted(client, alice):
+    workout = make_lbs_workout(client, alice)
+    session = start(client, alice, workout).json()
+    assert session["weight_unit"] == "lbs"
+    finish(client, alice, session["id"])
+
+    assert client.delete(f"/workouts/{workout['id']}", headers=alice["headers"]).status_code == 204
+    kept = client.get(f"/sessions/{session['id']}", headers=alice["headers"]).json()
+    assert (kept["workout_id"], kept["weight_unit"]) == (None, "lbs")
+
+
+def test_list_of_workouts_counts_the_exercises(client, alice, bob, public_exercise):
+    empty = make_workout(client, alice, "Empty", days=[1, 4])
+    full = make_workout(client, alice, "Full")
+    # the same exercise twice counts twice, and its sets don't change the count
+    first = add_to_workout(client, alice, full, public_exercise, placement=1)
+    add_to_workout(client, alice, full, public_exercise, placement=2)
+    make_set(client, alice, first, set_number=1)
+    make_set(client, alice, first, set_number=2)
+    add_to_workout(client, bob, make_workout(client, bob), public_exercise)
+
+    assert [(w["id"], w["days"], w["exercise_count"]) for w in list_workouts(client, alice)] == [
+        (empty["id"], [1, 4], 0),
+        (full["id"], [], 2),
+    ]
+
+
+# ---------------------------------------------------------------- save a whole workout in one call (step 5.1c)
+
+def planned(rep_goal=8, weight=None, resting_time=None):
+    return {"rep_goal": rep_goal, "weight": weight, "resting_time": resting_time}
+
+
+def as_sent(slot, **change):
+    """An exercise from a response, the way the page sends it back."""
+    sets = [planned(s["rep_goal"], s["weight"], s["resting_time"]) for s in slot["planned_sets"]]
+    return {"id": slot["id"], "exercise_id": slot["exercise"]["id"], "planned_sets": sets, **change}
+
+
+def summary(workout):
+    """[(exercise title, position, [(set number, rep goal, weight, rest), ...]), ...]"""
+    return [
+        (e["exercise"]["title"], e["placement_in_workout"],
+         [(s["set_number"], s["rep_goal"], s["weight"], s["resting_time"]) for s in e["planned_sets"]])
+        for e in workout["exercises"]
+    ]
+
+
+def read_workout(client, user, workout):
+    response = client.get(f"/workouts/{workout['id']}", headers=user["headers"])
+    assert response.status_code == 200, response.text
+    return response.json()
+
+
+def save(client, user, workout, **body):
+    return client.patch(f"/workouts/{workout['id']}", json=body, headers=user["headers"])
+
+
+@pytest.fixture
+def push(client, alice, public_exercise):
+    """Push 1, saved in one call: squat (2 sets), then dips (1 bodyweight set)."""
+    dips = make_exercise(client, alice, "Dips", "triceps")
+    response = client.post(f"/users/{alice['id']}/workouts", headers=alice["headers"], json={
+        "title": "Push 1", "days": [4, 0], "weight_unit": "lbs", "exercises": [
+            {"exercise_id": public_exercise["id"], "planned_sets": [planned(8, 60, 90), planned(6, 62.5)]},
+            {"exercise_id": dips["id"], "planned_sets": [{"rep_goal": 12}]},
+        ]})
+    assert response.status_code == 201, response.text
+    return response.json()
+
+
+def test_create_whole_workout(client, alice, push):
+    assert (push["title"], push["days"], push["weight_unit"], push["weight_unit_locked"]) == ("Push 1", [0, 4], "lbs", False)
+    assert summary(push) == [
+        ("Squat", 1, [(1, 8, 60, 90), (2, 6, 62.5, None)]),
+        ("Dips", 2, [(1, 12, None, None)]),
+    ]
+    assert read_workout(client, alice, push) == push     # the answer is what was really saved
+
+
+def test_saving_without_exercises_keeps_them(client, alice, push):
+    for body in ({"title": "Push 2"}, {"title": "Push 2", "exercises": None}):
+        response = save(client, alice, push, **body)
+        assert response.status_code == 200
+        assert response.json() == {**push, "title": "Push 2"}
+
+
+def test_saving_only_exercises_keeps_the_rest(client, alice, push):
+    response = save(client, alice, push, exercises=[])
+    assert response.status_code == 200
+    assert response.json() == {**push, "exercises": []}
+    assert read_workout(client, alice, push)["exercises"] == []
+
+
+def test_save_everything_at_once(client, alice, push, public_exercise):
+    """Reorder, change sets, remove an exercise and add two, all in one call."""
+    squat, dips = push["exercises"]
+    curl = make_exercise(client, alice)
+    response = save(client, alice, push, title="Push 2", days=[2], weight_unit="kg", exercises=[
+        {"exercise_id": curl["id"], "planned_sets": []},
+        as_sent(dips, planned_sets=[planned(10, 5), planned(9, 5), planned(8)]),
+        {"exercise_id": curl["id"], "planned_sets": [planned(15, 10)]},      # the same exercise twice is allowed
+    ])
+
+    assert response.status_code == 200, response.text
+    saved = response.json()
+    assert (saved["title"], saved["days"], saved["weight_unit"]) == ("Push 2", [2], "kg")
+    assert summary(saved) == [
+        ("Curl", 1, []),
+        ("Dips", 2, [(1, 10, 5, None), (2, 9, 5, None), (3, 8, None, None)]),
+        ("Curl", 3, [(1, 15, 10, None)]),
+    ]
+    assert saved["exercises"][1]["id"] == dips["id"]     # it stayed, so it keeps its slot id
+    assert read_workout(client, alice, push) == saved
+
+
+def test_replaced_and_removed_sets_are_deleted(client, db, alice, push):
+    squat, dips = push["exercises"]
+    save(client, alice, push, exercises=[as_sent(dips)])
+    assert [(s.exercise_in_workout_id, s.rep_goal) for s in read_rows(db, planned_sets_table)] == [(dips["id"], 12)]
+
+
+def test_last_time_survives_a_save(client, db, alice, push):
+    squat, dips = push["exercises"]
+    done = [({"id": e["id"], "exercise_id": e["exercise"]["id"]}, [(1, reps, None)]) for e, reps in ((squat, 8), (dips, 11))]
+    do_session(client, db, alice, push, done)
+
+    # swap the order and change the sets
+    assert save(client, alice, push, exercises=[as_sent(dips, planned_sets=[planned(20)]), as_sent(squat)]).status_code == 200
+
+    session = start(client, alice, push).json()
+    assert [e["last_time"] for e in session["exercises"]] == [
+        [{"set_number": 1, "reps": 11, "weight": None}],
+        [{"set_number": 1, "reps": 8, "weight": None}],
+    ]
+
+
+def test_history_survives_removing_an_exercise_in_a_save(client, db, alice, push):
+    squat, dips = push["exercises"]
+    done = [({"id": e["id"], "exercise_id": e["exercise"]["id"]}, [(1, 8, None)]) for e in (squat, dips)]
+    do_session(client, db, alice, push, done)
+    curl = make_exercise(client, alice)
+
+    # dips has the highest id, so a new slot could get the same one
+    response = save(client, alice, push, exercises=[as_sent(squat), {"exercise_id": curl["id"], "planned_sets": []}])
+    assert response.status_code == 200, response.text
+
+    logged = {r.exercise_id: r.exercise_in_workout_id for r in read_rows(db, logged_sets_table)}
+    assert logged == {squat["exercise"]["id"]: squat["id"], dips["exercise"]["id"]: None}
+    session = start(client, alice, push).json()
+    assert session["exercises"][1]["last_time"] == []    # the new exercise has no history
+
+
+def check_refused(client, user, workout, status, detail=None, **body):
+    """The save is refused, and nothing in the workout changed (not even the title)."""
+    before = read_workout(client, user, workout)
+    response = save(client, user, workout, title="Changed", days=[6], **body)
+    assert response.status_code == status, response.text
+    if detail:
+        assert response.json() == {"detail": detail}
+    assert read_workout(client, user, workout) == before
+
+
+def test_unknown_or_private_exercise_is_refused(client, alice, bob, push):
+    squat, dips = push["exercises"]
+    for exercise_id in (9999, make_exercise(client, bob, "Bob's own")["id"]):
+        bad = {"exercise_id": exercise_id, "planned_sets": []}
+        check_refused(client, alice, push, 404, "exercise not found", exercises=[as_sent(dips), bad])
+
+        response = client.post(f"/users/{alice['id']}/workouts", json={"title": "New", "exercises": [bad]}, headers=alice["headers"])
+        assert response.status_code == 404
+    assert [w["title"] for w in list_workouts(client, alice)] == ["Push 1"]      # no half-saved workout
+
+
+def test_slot_of_another_workout_is_refused(client, alice, push, public_exercise):
+    other = add_to_workout(client, alice, make_workout(client, alice, "Legs"), public_exercise)
+    detail = "an exercise in the list isn't part of this workout"
+    for slot_id in (other["id"], 9999):
+        body = {"id": slot_id, "exercise_id": public_exercise["id"], "planned_sets": []}
+        check_refused(client, alice, push, 400, detail, exercises=[body])
+
+    # a new workout has no slots yet, so it can't have a slot id either
+    response = client.post(f"/users/{alice['id']}/workouts", json={"title": "New", "exercises": [body]}, headers=alice["headers"])
+    assert (response.status_code, response.json()) == (400, {"detail": detail})
+
+
+def test_slot_cant_change_its_exercise(client, alice, push):
+    squat, dips = push["exercises"]
+    check_refused(client, alice, push, 400, "an exercise can't be swapped for another one, remove it and add a new one",
+                  exercises=[as_sent(squat, exercise_id=dips["exercise"]["id"])])
+
+
+def test_locked_unit_refuses_the_whole_save(client, alice, push):
+    start(client, alice, push)
+    check_refused(client, alice, push, 409, weight_unit="kg", exercises=[])
+    # with the same unit the exercises can still change
+    response = save(client, alice, push, weight_unit="lbs", exercises=[])
+    assert (response.status_code, response.json()["exercises"], response.json()["weight_unit_locked"]) == (200, [], True)
+
+
+@pytest.mark.parametrize("change", [
+    {"planned_sets": None},
+    {"exercise_id": None},
+    {"exercise_id": 0},
+    {"planned_sets": [{"weight": 60}]},
+    {"planned_sets": [planned(0)]},
+    {"planned_sets": [planned(8, -1)]},
+    {"planned_sets": [planned(8, 60, -1)]},
+], ids=["no sets list", "no exercise", "exercise 0", "no rep goal", "rep goal 0", "negative weight", "negative rest"])
+def test_exercise_with_bad_data_is_refused(client, alice, push, change):
+    # None here means "leave the field out"
+    body = {k: v for k, v in as_sent(push["exercises"][0], **change).items() if v is not None}
+    check_refused(client, alice, push, 422, exercises=[body])
+
+
+def test_same_slot_twice_is_refused(client, alice, push):
+    squat = as_sent(push["exercises"][0])
+    check_refused(client, alice, push, 422, exercises=[squat, squat])
+
+
+def test_saving_exercises_of_another_users_workout_is_404(client, alice, bob, push):
+    assert save(client, bob, push, exercises=[]).status_code == 404
+    assert read_workout(client, alice, push) == push

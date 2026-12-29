@@ -117,6 +117,7 @@ async def start_session(workout_id : int, response : Response, current_user : cu
         user_id = current_user.id,
         workout_id = workout.id,
         workout_title = workout.title,
+        weight_unit = workout.weight_unit,
         started_at = utc_now()
     )
 
